@@ -84,6 +84,17 @@ export async function callFunction(name, body) {
   return out;
 }
 
+// ---------- invoices that arrive by email (Gmail script -> inbox function -> private bucket) ----------
+export const inboxList = (status = 'new') => rest('GET', `inbox?select=*&status=eq.${status}&order=received_at.desc&limit=200`);
+export const inboxSet = (id, patch) => rest('PATCH', `inbox?id=eq.${encodeURIComponent(id)}`, patch);
+// Short-lived link to a stored invoice file (the bucket is private).
+export async function fileUrl(path) {
+  const r = await fetch(`${SUPABASE_URL}/storage/v1/object/sign/invoice-files/${path.split('/').map(encodeURIComponent).join('/')}`, { method: 'POST', headers: await headers(), body: JSON.stringify({ expiresIn: 3600 }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.signedURL) throw new Error(j.message || 'Không mở được file');
+  return `${SUPABASE_URL}/storage/v1${j.signedURL}`;
+}
+
 // ---------- table <-> app object mapping ----------
 const RENAME = { group: 'grp', from: 'from_loc', to: 'to_loc', by: 'by_name' };
 const col = (f) => RENAME[f] || f.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
@@ -101,7 +112,7 @@ export const COLLECTIONS = {
   snapshots: { table: 'snapshots', key: ['id'], fields: ['id', 'date', 'locationId', 'ingredientId', 'qty', 'kind', 'demo'], order: 'date' },
   counts: { table: 'counts', key: ['id'], fields: ['id', 'date', 'locationId', 'by', 'lines', 'demo'], order: 'date' },
   orders: { table: 'orders', key: ['id'], fields: ['id', 'date', 'supplierId', 'locationId', 'status', 'lines', 'receivedDate'], order: 'date' },
-  invoices: { table: 'invoices', key: ['id'], fields: ['id', 'ksefNumber', 'number', 'date', 'supplierId', 'nip', 'sellerName', 'gross', 'mode', 'lines', 'importedAt'], order: 'date' },
+  invoices: { table: 'invoices', key: ['id'], fields: ['id', 'ksefNumber', 'number', 'date', 'supplierId', 'nip', 'sellerName', 'gross', 'mode', 'lines', 'importedAt', 'source', 'filePath'], order: 'date' },
   invoiceMaps: { table: 'invoice_maps', key: ['nip', 'key'], fields: ['nip', 'key', 'ingredientId', 'factor'] },
   ksefIgnored: { table: 'ksef_ignored', key: ['ksefNumber'], fields: ['ksefNumber'], strings: true },
 };

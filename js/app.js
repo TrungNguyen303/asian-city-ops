@@ -693,7 +693,7 @@ function messageDrawer(text, supplierId) {
   });
 }
 
-const MUA_TABS = [['de-xuat', 'Danh sách mua'], ['cap-hang', 'Cấp hàng cho cửa hàng'], ['don', 'Đơn đã đặt'], ['hoa-don', 'Hóa đơn KSeF']];
+const MUA_TABS = [['de-xuat', 'Danh sách mua'], ['cap-hang', 'Cấp hàng cho cửa hàng'], ['don', 'Đơn đã đặt'], ['hoa-don', 'Hóa đơn']];
 views['mua-hang'] = (sub = 'de-xuat') => {
   const open = st().orders.filter((o) => o.status === 'ordered').length;
   const tabs = `<div class="tabs no-print">${MUA_TABS.map(([id, t]) => `<a class="tab ${sub === id ? 'active' : ''}" href="#/mua-hang/${id}">${t}${id === 'don' && open ? ` (${open})` : ''}</a>`).join('')}</div>`;
@@ -977,24 +977,25 @@ function importInvoices(invs) {
     for (const l of inv.lines) {
       const m = l.map;
       if (m.ingredientId === undefined) continue;
-      st().invoiceMaps = st().invoiceMaps.filter((x) => !(x.nip === inv.nip && x.key === m.key));
-      st().invoiceMaps.push({ nip: inv.nip, key: m.key, ingredientId: m.ingredientId, factor: m.factor || 1 });
+      if (!inv.manual) st().invoiceMaps = st().invoiceMaps.filter((x) => !(x.nip === inv.nip && x.key === m.key));
+      if (!inv.manual) st().invoiceMaps.push({ nip: inv.nip, key: m.key, ingredientId: m.ingredientId, factor: m.factor || 1 });
       if (m.ingredientId === null) continue;
       const qty = S.round(l.qty * (m.factor || 1), 3), unitPrice = S.round(l.net / (m.factor || 1), 4);
       lines.push({ ingredientId: m.ingredientId, qty, unitPrice, name: l.name });
       if (inv.mode === 'receive') {
-        st().receipts.push({ id: S.uid('R'), date: inv.date, locationId: inv.locationId, supplierId: sup.id, ingredientId: m.ingredientId, qty, unitPrice, invoice: inv.number, source: 'ksef' });
+        st().receipts.push({ id: S.uid('R'), date: inv.date, locationId: inv.locationId, supplierId: sup.id, ingredientId: m.ingredientId, qty, unitPrice, invoice: inv.number, source: inv.source || 'ksef' });
         rec++;
       } else {
         const rs = st().receipts.filter((r) => r.invoice === inv.number && r.ingredientId === m.ingredientId);
         rs.forEach((r) => { r.unitPrice = unitPrice; });
         const si = st().supplierItems.find((x) => x.supplierId === sup.id && x.ingredientId === m.ingredientId);
-        if (si) { si.price = S.round(unitPrice * (si.factor || 1), 4); } else st().supplierItems.push({ supplierId: sup.id, ingredientId: m.ingredientId, buyUnit: S.ing(m.ingredientId).unit, factor: 1, price: unitPrice, note: 'Từ hóa đơn KSeF' });
+        if (si) { si.price = S.round(unitPrice * (si.factor || 1), 4); } else st().supplierItems.push({ supplierId: sup.id, ingredientId: m.ingredientId, buyUnit: S.ing(m.ingredientId).unit, factor: 1, price: unitPrice, note: inv.manual ? 'Từ hóa đơn email' : 'Từ hóa đơn KSeF' });
         prices++;
       }
     }
-    st().invoices = st().invoices.filter((x) => !(x.nip === inv.nip && x.number === inv.number) && !(inv.ksefNumber && x.ksefNumber === inv.ksefNumber));
-    st().invoices.push({ id: S.uid('HD'), ksefNumber: inv.ksefNumber || null, number: inv.number, date: inv.date, supplierId: sup.id, nip: inv.nip, sellerName: inv.sellerName, gross: inv.gross, mode: inv.mode, lines, importedAt: S.todayISO() });
+    st().invoices = st().invoices.filter((x) => !(x.number === inv.number && (x.nip === inv.nip || x.supplierId === sup.id)) && !(inv.ksefNumber && x.ksefNumber === inv.ksefNumber));
+    inv.savedId = S.uid('HD');
+    st().invoices.push({ id: inv.savedId, source: inv.source || (inv.ksefNumber ? 'ksef' : 'xml'), filePath: inv.filePath || null, ksefNumber: inv.ksefNumber || null, number: inv.number, date: inv.date, supplierId: sup.id, nip: inv.nip, sellerName: inv.sellerName, gross: inv.gross, mode: inv.mode, lines, importedAt: S.todayISO() });
   }
   S.save();
   return inv_summary(invs.length, rec, prices);
@@ -1010,15 +1011,177 @@ MUA['hoa-don'] = () => {
     const last = rs[rs.length - 1], prev = [...rs].reverse().find((r) => r.unitPrice !== last.unitPrice);
     return prev ? { i, last, prev, pct: ((last.unitPrice - prev.unitPrice) / prev.unitPrice) * 100 } : null;
   }).filter((x) => x && Math.abs(x.pct) >= 1).sort((a, b) => b.pct - a.pct);
-  return `<div class="card"><div class="card-head"><div><h2>Hóa đơn mua hàng (KSeF)</h2><div class="small">Giá vốn món ăn và giá trị hao hụt lấy giá từ đây. Dòng hóa đơn được gắn với nguyên liệu một lần, lần sau tự nhận ra.</div></div><button class="btn primary" data-act="ksef-import">Nhập file XML</button></div>
+  return `<div class="card"><div class="card-head"><div><h2>Hóa đơn từ KSeF</h2><div class="small">Giá vốn món ăn và giá trị hao hụt lấy giá từ đây. Dòng hóa đơn được gắn với nguyên liệu một lần, lần sau tự nhận ra.</div></div><button class="btn primary" data-act="ksef-import">Nhập file XML</button></div>
     <div id="ksef-conn" class="notice" style="box-shadow:none;border:1px solid var(--line);display:block"><div class="small">Đang kiểm tra kết nối KSeF…</div></div></div>
+  ${S.mode === 'cloud' ? '<div class="card" id="gmail-inbox"><h2>Hóa đơn từ Gmail</h2><div class="small">Đang tải…</div></div>' : ''}
   ${changes.length ? `<div class="card"><h2>Giá thay đổi</h2><div class="small" style="margin-bottom:8px">Giá mua gần nhất so với lần trước</div>
     ${changes.slice(0, 10).map((c) => `<div class="list-row"><div style="flex:1"><div class="strong">${esc(c.i.name)}</div><div class="small">${nf(c.prev.unitPrice)} → ${nf(c.last.unitPrice)} zł/${esc(c.i.unit)} · ${fmtDate(c.last.date)} · ${esc(S.supplier(c.last.supplierId)?.name)}</div></div><span class="pill ${c.pct > 0 ? 'check' : 'ok'}">${c.pct > 0 ? '+' : ''}${nf(c.pct, 0)}%</span></div>`).join('')}</div>` : ''}
   <div class="card"><h2>Đã nhập (${list.length})</h2>
-    ${list.length ? `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Ngày</th><th>Số hóa đơn</th><th>Nhà cung cấp</th><th class="num">Dòng</th><th class="num">Netto (dòng đã gắn)</th><th>Cách ghi</th></tr></thead><tbody>
-    ${list.map((x) => `<tr><td>${fmtDate(x.date)}</td><td class="strong">${esc(x.number)}</td><td>${esc(x.sellerName)}<div class="small">NIP ${esc(x.nip)}</div></td><td class="num">${x.lines.length}</td><td class="num">${money(x.lines.reduce((a, l) => a + l.qty * l.unitPrice, 0))}</td><td>${x.mode === 'receive' ? '<span class="pill ok">Nhập kho + giá</span>' : '<span class="pill">Chỉ giá</span>'}</td></tr>`).join('')}
+    ${list.length ? `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Ngày</th><th>Số hóa đơn</th><th>Nhà cung cấp</th><th class="num">Dòng</th><th class="num">Netto (dòng đã gắn)</th><th>Cách ghi</th><th>Nguồn</th></tr></thead><tbody>
+    ${list.map((x) => `<tr><td>${fmtDate(x.date)}</td><td class="strong">${esc(x.number)}</td><td>${esc(x.sellerName)}${x.nip ? `<div class="small">NIP ${esc(x.nip)}</div>` : ''}</td><td class="num">${x.lines.length}</td><td class="num">${money(x.lines.reduce((a, l) => a + l.qty * l.unitPrice, 0))}</td><td>${x.mode === 'receive' ? '<span class="pill ok">Nhập kho + giá</span>' : '<span class="pill">Chỉ giá</span>'}</td><td>${{ gmail: 'Email', ksef: 'KSeF', xml: 'File XML' }[x.source] || 'KSeF'}${x.filePath ? ` · <a href="#" data-gfile="${esc(x.filePath)}">file</a>` : ''}</td></tr>`).join('')}
     </tbody></table></div>` : '<div class="empty">Chưa có hóa đơn nào.</div>'}</div>`;
 };
+
+// ----- Invoices that arrive by email (Gmail script -> inbox) -> typed in by hand -----
+const GMAIL_LABEL = 'Faktury', GMAIL_DONE = 'Faktury-app';
+const gmailScript = (key) => `// Asian City: gửi hóa đơn (PDF, ảnh) từ Gmail vào app. Chạy mỗi 15 phút.
+// Trong Gmail, gắn nhãn "${GMAIL_LABEL}" cho thư hóa đơn (tự động bằng bộ lọc).
+// Sau khi gửi xong, script gắn thêm nhãn "${GMAIL_DONE}" để không gửi lại.
+const KEY = '${key}';
+const ENDPOINT = '${S.cloud.SUPABASE_URL}/functions/v1/inbox';
+const LABEL = '${GMAIL_LABEL}', DONE = '${GMAIL_DONE}';
+
+// Chạy hàm này một lần (nút ▶ Chạy) để cấp quyền và bật lịch chạy.
+function setup() {
+  GmailApp.getUserLabelByName(LABEL) || GmailApp.createLabel(LABEL);
+  GmailApp.getUserLabelByName(DONE) || GmailApp.createLabel(DONE);
+  ScriptApp.getProjectTriggers().forEach((t) => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('sendInvoices').timeBased().everyMinutes(15).create();
+  const r = call({ action: 'ping' });
+  if (!r.ok) throw new Error(r.error);
+  Logger.log('Đã kết nối với app. Script sẽ tự chạy mỗi 15 phút.');
+  sendInvoices();
+}
+
+function sendInvoices() {
+  const done = GmailApp.getUserLabelByName(DONE) || GmailApp.createLabel(DONE);
+  const threads = GmailApp.search('label:' + LABEL + ' -label:' + DONE + ' has:attachment newer_than:90d', 0, 30);
+  for (const t of threads) {
+    let ok = true;
+    for (const m of t.getMessages()) {
+      for (const a of m.getAttachments({ includeInlineImages: false })) {
+        const type = a.getContentType(), name = a.getName();
+        const isPdf = /pdf/i.test(type) || /\\.pdf$/i.test(name);
+        const isImg = /^image\\/(jpeg|png|heic|webp)/i.test(type) && a.getSize() > 30000; // bỏ logo, chữ ký nhỏ
+        if (!isPdf && !isImg) continue;
+        const r = call({ action: 'upload', gmailId: m.getId(), from: m.getFrom(), subject: m.getSubject(), date: m.getDate().toISOString(), fileName: name, contentType: type, data: Utilities.base64Encode(a.getBytes()) });
+        if (!r.ok) { ok = false; Logger.log(name + ': ' + r.error); }
+      }
+    }
+    if (ok) t.addLabel(done);
+  }
+}
+
+function call(body) {
+  body.key = KEY;
+  const res = UrlFetchApp.fetch(ENDPOINT, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true });
+  try { return JSON.parse(res.getContentText()); } catch (e) { return { error: 'HTTP ' + res.getResponseCode() }; }
+}
+`;
+
+// Open a stored invoice file. The tab is opened before the await so phones don't block it as a pop-up.
+async function openInvoiceFile(path) {
+  const w = window.open('', '_blank');
+  try { const u = await S.cloud.fileUrl(path); if (w) w.location = u; else location.href = u; }
+  catch (e) { w?.close(); toast(e.message); }
+}
+const senderName = (f) => (String(f || '').match(/^\s*"?([^"<]+?)"?\s*</) || [, f || ''])[1];
+
+async function mountInbox(box) {
+  let items;
+  try { items = await S.cloud.inboxList('new'); }
+  catch (e) { box.innerHTML = `<h2>Hóa đơn từ Gmail</h2><div class="small" style="color:var(--accent)">${esc(e.message)}</div>`; return; }
+  const admin = S.me?.role === 'admin';
+  box.innerHTML = `<div class="card-head"><div><h2>Hóa đơn từ Gmail${items.length ? ` <span class="pill warn">${items.length} chờ nhập</span>` : ''}</h2><div class="small">Hóa đơn gửi qua email (nhà cung cấp nước ngoài, cửa hàng nhỏ). Mở file, gõ các dòng hàng vào, rồi lưu.</div></div>${admin ? '<button class="btn" id="gm-setup">Kết nối Gmail</button>' : ''}</div>
+    ${items.length ? items.map((x) => `<div class="list-row" style="flex-wrap:wrap;gap:8px"><div style="flex:1;min-width:200px"><div class="strong">${esc(senderName(x.from_addr))}</div><div class="small">${esc(x.subject || '(không có tiêu đề)')}</div><div class="small">${x.mail_date ? fmtDate(x.mail_date.slice(0, 10)) + ' · ' : ''}${esc(x.file_name)}</div></div>
+      <div class="row"><button class="btn small" data-gopen="${esc(x.path)}">Xem file</button><button class="btn small primary" data-gin="${x.id}">Nhập</button><button class="btn small ghost" data-gskip="${x.id}">Bỏ qua</button></div></div>`).join('')
+      : `<div class="empty">Không có hóa đơn mới. Thư có nhãn “${GMAIL_LABEL}” trong Gmail sẽ hiện ở đây trong vòng 15 phút.</div>`}`;
+  const again = () => mountInbox(box);
+  box.querySelector('#gm-setup')?.addEventListener('click', () => gmailSetupDrawer());
+  box.querySelectorAll('[data-gopen]').forEach((b) => (b.onclick = () => openInvoiceFile(b.dataset.gopen)));
+  box.querySelectorAll('[data-gin]').forEach((b) => (b.onclick = () => manualInvoiceDrawer(items.find((x) => x.id === b.dataset.gin), again)));
+  box.querySelectorAll('[data-gskip]').forEach((b) => (b.onclick = async () => {
+    if (!confirm('Bỏ qua file này? (không phải hóa đơn hàng cho bếp, hoặc đã nhập rồi)')) return;
+    try { await S.cloud.inboxSet(b.dataset.gskip, { status: 'ignored' }); toast('Đã bỏ qua'); again(); } catch (e) { toast(e.message); }
+  }));
+}
+
+function manualInvoiceDrawer(item, onDone) {
+  const sup0 = st().suppliers.find((s) => s.email && item.from_addr?.toLowerCase().includes(s.email.toLowerCase())) || st().suppliers[0];
+  const f = { supplierId: sup0.id, nip: sup0.nip || '', number: '', date: (item.mail_date || item.received_at).slice(0, 10), gross: '', mode: 'receive', locationId: 'KHO' };
+  const rows = [{ ingredientId: '', qty: '', price: '' }];
+  const wide = matchMedia('(min-width: 900px)').matches;
+  drawer(`<h2>Nhập hóa đơn từ email</h2>
+    <p class="sub">${esc(senderName(item.from_addr))} · ${esc(item.subject || '')} · <a href="#" id="mi-open">${esc(item.file_name)} ↗</a></p>
+    ${wide ? '<iframe id="mi-pdf" title="Hóa đơn" style="width:100%;height:440px;border:1px solid var(--line);border-radius:12px;margin:10px 0;background:#fff"></iframe>' : ''}
+    <div id="mi-body" style="margin-top:12px"></div>`, (el, close) => {
+    el.style.width = 'min(980px, 100%)';
+    el.querySelector('#mi-open').onclick = (e) => { e.preventDefault(); openInvoiceFile(item.path); };
+    if (wide) S.cloud.fileUrl(item.path).then((u) => { el.querySelector('#mi-pdf').src = u; }).catch(() => {});
+    const draw = () => {
+      const sum = rows.reduce((a, r) => a + (+r.qty || 0) * (+r.price || 0), 0);
+      el.querySelector('#mi-body').innerHTML = `<div class="form-grid">
+        <label class="field">Nhà cung cấp<select id="mi-sup">${st().suppliers.map((s) => `<option value="${s.id}" ${s.id === f.supplierId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+        <label class="field">NIP / mã thuế (nếu có)<input class="inp" id="mi-nip" value="${esc(f.nip)}" placeholder="VD: 5251234567 hoặc DE123456789"></label>
+        <label class="field">Số hóa đơn<input class="inp" id="mi-number" value="${esc(f.number)}" placeholder="FV/123/2026"></label>
+        <label class="field">Ngày hóa đơn<input class="inp" type="date" id="mi-date" value="${f.date}"></label>
+        <label class="field">Tổng brutto (để đối chiếu)<input class="inp" type="number" step="0.01" inputmode="decimal" id="mi-gross" value="${f.gross}"></label>
+        <label class="field">Cách ghi<select id="mi-mode"><option value="receive" ${f.mode === 'receive' ? 'selected' : ''}>Ghi nhập kho + giá</option><option value="price" ${f.mode === 'price' ? 'selected' : ''}>Chỉ cập nhật giá (hàng đã nhập)</option></select></label>
+        ${f.mode === 'receive' ? `<label class="field">Nơi nhận<select id="mi-loc">${locOptions(f.locationId)}</select></label>` : ''}
+      </div>
+      <div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>Nguyên liệu</th><th class="num">Số lượng</th><th class="num">Giá netto / đơn vị</th><th class="num">Thành tiền</th><th></th></tr></thead><tbody>
+      ${rows.map((r, j) => { const i = r.ingredientId ? S.ing(r.ingredientId) : null; return `<tr>
+        <td><select class="inp" data-mr="${j}:ingredientId" style="max-width:240px"><option value="">— chọn —</option>${ingOptions(r.ingredientId)}</select></td>
+        <td class="num"><input class="inp" type="number" step="any" inputmode="decimal" data-mr="${j}:qty" value="${r.qty}" style="width:90px"> <span class="small">${i ? esc(i.unit) : ''}</span></td>
+        <td class="num"><input class="inp" type="number" step="any" inputmode="decimal" data-mr="${j}:price" value="${r.price}" style="width:100px"> <span class="small">zł${i ? '/' + esc(i.unit) : ''}</span></td>
+        <td class="num">${(+r.qty || 0) * (+r.price || 0) ? money((+r.qty) * (+r.price)) : '—'}</td>
+        <td>${rows.length > 1 ? `<button class="btn small ghost" data-mrm="${j}">✕</button>` : ''}</td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="row" style="margin-top:10px;justify-content:space-between"><button class="btn small" id="mi-add">+ Thêm dòng</button><span class="small">Tổng netto các dòng: <b>${money(sum)}</b>${+f.gross ? ` · brutto trên hóa đơn ${money(+f.gross)}` : ''}</span></div>
+      <p class="small" style="margin:10px 0 0">Số lượng và giá tính theo đơn vị của nguyên liệu trong app (kg, l, cái…). Hàng không dùng cho bếp thì bỏ qua, không cần gõ.</p>
+      <div class="row end" style="margin-top:14px"><button class="btn primary" id="mi-save">Lưu hóa đơn</button></div>`;
+      const b = el.querySelector('#mi-body');
+      const bind = (id, k, redraw) => { const n = b.querySelector(id); if (n) n[redraw ? 'onchange' : 'oninput'] = () => { f[k] = n.value; if (redraw) draw(); }; };
+      bind('#mi-number', 'number'); bind('#mi-date', 'date'); bind('#mi-nip', 'nip'); bind('#mi-gross', 'gross', true); bind('#mi-mode', 'mode', true); bind('#mi-loc', 'locationId', true);
+      b.querySelector('#mi-sup').onchange = (e) => { f.supplierId = e.target.value; f.nip = S.supplier(f.supplierId).nip || f.nip; draw(); };
+      b.querySelectorAll('[data-mr]').forEach((n) => (n.onchange = () => { const [j, k] = n.dataset.mr.split(':'); rows[j][k] = n.value; draw(); }));
+      b.querySelectorAll('[data-mrm]').forEach((n) => (n.onclick = () => { rows.splice(+n.dataset.mrm, 1); draw(); }));
+      b.querySelector('#mi-add').onclick = () => { rows.push({ ingredientId: '', qty: '', price: '' }); draw(); };
+      b.querySelector('#mi-save').onclick = async (e) => {
+        const lines = rows.filter((r) => r.ingredientId && +r.qty > 0 && r.price !== '' && +r.price >= 0);
+        if (!f.number.trim()) return toast('Nhập số hóa đơn');
+        if (!lines.length) return toast('Cần ít nhất một dòng có nguyên liệu, số lượng và giá');
+        const nip = f.nip.replace(/[\s-]/g, '');
+        if (st().invoices.some((x) => x.number === f.number.trim() && (x.supplierId === f.supplierId || (nip && x.nip === nip))) && !confirm('Hóa đơn số này của nhà cung cấp này đã được nhập. Nhập lại sẽ ghi thêm hàng vào kho. Tiếp tục?')) return;
+        const sup = S.supplier(f.supplierId);
+        const inv = { manual: true, source: 'gmail', filePath: item.path, nip, sellerName: sup.name, number: f.number.trim(), date: f.date, currency: 'PLN', gross: f.gross === '' ? null : +f.gross, supplierId: f.supplierId, mode: f.mode, locationId: f.locationId,
+          lines: lines.map((r) => ({ name: S.ing(r.ingredientId).name, qty: +r.qty, unit: S.ing(r.ingredientId).unit, net: +r.price, map: { key: '', ingredientId: r.ingredientId, factor: 1 } })) };
+        e.target.disabled = true;
+        const msg = importInvoices([inv]);
+        try { await S.cloud.inboxSet(item.id, { status: 'done', invoice_id: inv.savedId }); } catch (err) { toast('Đã lưu hóa đơn, nhưng chưa đánh dấu được thư: ' + err.message); }
+        close(); toast(msg); onDone?.();
+      };
+    };
+    draw();
+  });
+}
+
+async function gmailSetupDrawer() {
+  drawer(`<h2>Kết nối Gmail</h2><p class="sub">Một script nhỏ chạy trong tài khoản Google của công ty, mỗi 15 phút gửi file hóa đơn từ các thư có nhãn “${GMAIL_LABEL}” vào app. App không cần mật khẩu Gmail và không đọc thư nào khác.</p><div id="gm-body" class="small">Đang kiểm tra…</div>`, async (el) => {
+    el.style.width = 'min(820px, 100%)';
+    const body = el.querySelector('#gm-body');
+    const show = (st0, key) => {
+      body.innerHTML = `<p>${st0.hasKey ? `Đã có mã kết nối (tạo ${fmtDate(st0.createdAt.slice(0, 10))}${st0.createdBy ? ' bởi ' + esc(st0.createdBy) : ''}). Tạo mã mới sẽ làm script cũ ngừng gửi cho tới khi dán script mới.` : 'Chưa kết nối.'}</p>
+        ${key ? `<ol style="padding-left:18px;line-height:1.7">
+          <li>Mở <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com → Dự án mới</a> bằng tài khoản Gmail nhận hóa đơn.</li>
+          <li>Xóa hết nội dung có sẵn, dán đoạn dưới đây vào, bấm Lưu.</li>
+          <li>Chọn hàm <b>setup</b> ở thanh trên, bấm <b>▶ Chạy</b>, rồi đồng ý cấp quyền (Google sẽ báo “ứng dụng chưa được xác minh”: bấm Nâng cao → Đi tới… vì đây là script của chính bạn).</li>
+          <li>Trong Gmail, tạo bộ lọc: thư từ nhà cung cấp gửi hóa đơn → <b>Gắn nhãn “${GMAIL_LABEL}”</b>. Có thể gắn nhãn bằng tay cho thư lẻ.</li></ol>
+          <p style="color:var(--accent)"><b>Mã chỉ hiện một lần.</b> Đừng gửi đoạn script này cho người khác: ai có mã đều gửi được file vào app.</p>
+          <textarea class="inp mono" id="gm-script" readonly style="width:100%;height:260px;font-size:12px">${esc(gmailScript(key))}</textarea>
+          <div class="row" style="margin-top:8px"><button class="btn primary" id="gm-copy">Chép script</button></div>`
+        : `<div class="row" style="margin-top:8px"><button class="btn primary" id="gm-new">${st0.hasKey ? 'Tạo mã mới và script mới' : 'Tạo mã kết nối'}</button></div>`}`;
+      body.querySelector('#gm-copy')?.addEventListener('click', async () => { const t = body.querySelector('#gm-script'); try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand('copy'); } toast('Đã chép script'); });
+      body.querySelector('#gm-new')?.addEventListener('click', async (e) => {
+        if (st0.hasKey && !confirm('Script đang chạy sẽ ngừng gửi cho tới khi dán script mới. Tiếp tục?')) return;
+        e.target.disabled = true;
+        try { const { key: k } = await S.cloud.callFunction('inbox', { action: 'new-key' }); show(await S.cloud.callFunction('inbox', { action: 'key-status' }), k); }
+        catch (err) { toast(err.message); e.target.disabled = false; }
+      });
+    };
+    try { show(await S.cloud.callFunction('inbox', { action: 'key-status' })); } catch (e) { body.textContent = e.message; }
+  });
+}
 
 // ----- Shelf QR labels -----
 views['nhan-qr'] = () => {
@@ -1039,7 +1202,7 @@ views['cai-dat'] = () => `<div class="page-head"><div><div class="eyebrow">Dữ 
     <div class="card"><h2>Dữ liệu mẫu</h2><p class="small">${S.hasDemo() ? 'Đang có doanh số, nhập hàng, chuyển kho và kiểm kho mẫu. Xóa trước khi bắt đầu nhập số thật.' : 'Không có dữ liệu mẫu.'}</p>
       <div class="row" style="margin-top:12px">${S.hasDemo() ? '<button class="btn" data-act="remove-demo">Xóa dữ liệu mẫu</button>' : ''}${S.mode === 'demo' ? '<button class="btn danger" data-act="reset">Khôi phục về file Excel gốc</button>' : ''}</div></div>
     <div class="card"><h2>Tóm tắt dữ liệu</h2>
-      ${[['Địa điểm', st().locations.length], ['Nguyên liệu', st().ingredients.length], ['Nhà cung cấp', st().suppliers.length], ['Món', st().dishes.length], ['Món có công thức', Object.keys(st().recipes).length], ['Dòng doanh số', st().sales.length], ['Nhập hàng', st().receipts.length], ['Chuyển kho', st().transfers.length], ['Lần kiểm kho', st().counts.length], ['Mã vạch đã gắn', st().barcodes.length], ['Hóa đơn KSeF', st().invoices.length], ['Đơn đặt hàng', st().orders.length]].map(([k, v]) => `<div class="list-row"><span style="flex:1">${k}</span><span class="strong mono">${nf(v, 0)}</span></div>`).join('')}</div>
+      ${[['Địa điểm', st().locations.length], ['Nguyên liệu', st().ingredients.length], ['Nhà cung cấp', st().suppliers.length], ['Món', st().dishes.length], ['Món có công thức', Object.keys(st().recipes).length], ['Dòng doanh số', st().sales.length], ['Nhập hàng', st().receipts.length], ['Chuyển kho', st().transfers.length], ['Lần kiểm kho', st().counts.length], ['Mã vạch đã gắn', st().barcodes.length], ['Hóa đơn mua', st().invoices.length], ['Đơn đặt hàng', st().orders.length]].map(([k, v]) => `<div class="list-row"><span style="flex:1">${k}</span><span class="strong mono">${nf(v, 0)}</span></div>`).join('')}</div>
     <div class="card"><h2>Lưu ý từ file Excel</h2>
       <div class="list-row"><span>Định lượng công thức trong file là <b>số ví dụ</b>. Cần bếp đo lại trước khi tin vào kết quả đối chiếu.</span></div>
       <div class="list-row"><span>Nhà cung cấp mới có tên mẫu, chưa có liên hệ thật.</span></div>
@@ -1064,6 +1227,8 @@ $('#loc-select').addEventListener('change', (e) => { st().ui.location = e.target
 function bindView(name, sub) {
   const v = $('#view');
   if (v.querySelector('#ksef-conn')) mountKsefConn(v.querySelector('#ksef-conn'));
+  if (v.querySelector('#gmail-inbox')) mountInbox(v.querySelector('#gmail-inbox'));
+  v.querySelectorAll('[data-gfile]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); openInvoiceFile(a.dataset.gfile); }));
   if (v.querySelector('#members')) mountMembers(v.querySelector('#members'));
   const on = (sel, ev, fn) => v.querySelector(sel)?.addEventListener(ev, fn);
   on('#s-from', 'change', (e) => { sessionStorage.salesFrom = e.target.value; render(); });
