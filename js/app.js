@@ -1030,6 +1030,8 @@ const gmailScript = (key) => `// Asian City: gửi hóa đơn (PDF, ảnh) từ 
 const KEY = '${key}';
 const ENDPOINT = '${S.cloud.SUPABASE_URL}/functions/v1/inbox';
 const LABEL = '${GMAIL_LABEL}', DONE = '${GMAIL_DONE}';
+// Thư khớp tìm kiếm này được tự gắn nhãn LABEL (sửa nếu cần). Thư lẻ khác: gắn nhãn bằng tay.
+const SEARCH = 'has:attachment (filename:pdf OR filename:jpg OR filename:jpeg OR filename:png) (faktura OR faktury OR fv OR invoice OR rechnung OR "hóa đơn") after:${S.addDays(S.addDays(S.todayISO().slice(0, 8) + '01', -1).slice(0, 8) + '01', -1).replace(/-/g, '/')} -in:sent -in:chats';
 
 // Chạy hàm này một lần (nút ▶ Chạy) để cấp quyền và bật lịch chạy.
 function setup() {
@@ -1045,8 +1047,12 @@ function setup() {
 
 function sendInvoices() {
   const done = GmailApp.getUserLabelByName(DONE) || GmailApp.createLabel(DONE);
-  const label = GmailApp.getUserLabelByName(LABEL);
-  if (!label) { Logger.log('Không thấy nhãn "' + LABEL + '" trong Gmail.'); return; }
+  const label = GmailApp.getUserLabelByName(LABEL) || GmailApp.createLabel(LABEL);
+  if (SEARCH) {
+    const found = GmailApp.search(SEARCH + ' -label:' + LABEL + ' -label:' + DONE, 0, 100);
+    found.forEach((t) => t.addLabel(label));
+    if (found.length) Logger.log('Tự gắn nhãn ' + LABEL + ' cho ' + found.length + ' thư mới.');
+  }
   const threads = label.getThreads(0, 50).filter((t) => !t.getLabels().some((l) => l.getName() === DONE));
   Logger.log('Thư có nhãn ' + LABEL + ' chưa gửi: ' + threads.length);
   for (const t of threads) {
