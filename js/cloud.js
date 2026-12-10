@@ -8,6 +8,8 @@ let session = JSON.parse(localStorage.getItem(SKEY) || 'null');
 const setSession = (s) => { session = s; s ? localStorage.setItem(SKEY, JSON.stringify(s)) : localStorage.removeItem(SKEY); };
 export const user = () => session?.user || null;
 
+// Email links (sign-up, reset) come back to the page they were requested from: live site or local copy.
+const back = () => `redirect_to=${encodeURIComponent(location.origin + location.pathname)}`;
 async function authCall(path, body) {
   const r = await fetch(`${SUPABASE_URL}/auth/v1/${path}`, { method: 'POST', headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
@@ -41,11 +43,11 @@ export async function setPassword(password) {
 }
 export async function signIn(email, password) { keep(await authCall('token?grant_type=password', { email, password })); }
 export async function signUp(email, password) {
-  const j = await authCall('signup', { email, password });
+  const j = await authCall(`signup?${back()}`, { email, password });
   if (j.access_token) { keep(j); return 'in'; }
   return 'confirm';
 }
-export async function resetPassword(email) { await authCall('recover', { email }); }
+export async function resetPassword(email) { await authCall(`recover?${back()}`, { email }); }
 export async function signOut() {
   try { await fetch(`${SUPABASE_URL}/auth/v1/logout`, { method: 'POST', headers: await headers() }); } catch { /* offline: just forget locally */ }
   setSession(null);
