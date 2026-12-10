@@ -1045,20 +1045,26 @@ function setup() {
 
 function sendInvoices() {
   const done = GmailApp.getUserLabelByName(DONE) || GmailApp.createLabel(DONE);
-  const threads = GmailApp.search('label:' + LABEL + ' -label:' + DONE + ' has:attachment newer_than:90d', 0, 30);
+  const label = GmailApp.getUserLabelByName(LABEL);
+  if (!label) { Logger.log('Không thấy nhãn "' + LABEL + '" trong Gmail.'); return; }
+  const threads = label.getThreads(0, 50).filter((t) => !t.getLabels().some((l) => l.getName() === DONE));
+  Logger.log('Thư có nhãn ' + LABEL + ' chưa gửi: ' + threads.length);
   for (const t of threads) {
-    let ok = true;
+    let sent = 0, failed = 0;
+    Logger.log('• ' + t.getFirstMessageSubject());
     for (const m of t.getMessages()) {
-      for (const a of m.getAttachments({ includeInlineImages: false })) {
-        const type = a.getContentType(), name = a.getName();
+      for (const a of m.getAttachments({ includeInlineImages: true })) {
+        const type = a.getContentType(), name = a.getName(), size = a.getSize();
         const isPdf = /pdf/i.test(type) || /\\.pdf$/i.test(name);
-        const isImg = /^image\\/(jpeg|png|heic|webp)/i.test(type) && a.getSize() > 30000; // bỏ logo, chữ ký nhỏ
+        const isImg = /^image\\/(jpeg|png|heic|webp)/i.test(type) && size > 30000; // bỏ logo, chữ ký nhỏ
+        Logger.log('   ' + name + ' | ' + type + ' | ' + Math.round(size / 1024) + ' KB' + (isPdf || isImg ? '' : ' → bỏ qua'));
         if (!isPdf && !isImg) continue;
         const r = call({ action: 'upload', gmailId: m.getId(), from: m.getFrom(), subject: m.getSubject(), date: m.getDate().toISOString(), fileName: name, contentType: type, data: Utilities.base64Encode(a.getBytes()) });
-        if (!r.ok) { ok = false; Logger.log(name + ': ' + r.error); }
+        if (r.ok) { sent++; Logger.log('   → đã gửi vào app' + (r.duplicate ? ' (đã có từ trước)' : '')); } else { failed++; Logger.log('   → lỗi: ' + r.error); }
       }
     }
-    if (ok) t.addLabel(done);
+    if (sent && !failed) t.addLabel(done);
+    else if (!sent && !failed) Logger.log('   → không có file PDF hoặc ảnh trong thư này');
   }
 }
 
