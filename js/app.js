@@ -1024,14 +1024,19 @@ MUA['hoa-don'] = () => {
 
 // ----- Invoices that arrive by email (Gmail script -> inbox) -> typed in by hand -----
 const GMAIL_LABEL = 'Faktury', GMAIL_DONE = 'Faktury-app';
+const GMAIL_DEFAULT_SUPPLIERS = ['ramensky.pl', 'pepsico.com', 'stickybusiness.pl'];
+// Supplier email domains for the Gmail script: the known ones plus any supplier email saved in the app.
+const gmailDomains = () => [...new Set([...GMAIL_DEFAULT_SUPPLIERS, ...st().suppliers.map((x) => (x.email || '').split('@')[1]).filter(Boolean).map((d) => d.toLowerCase().trim())])];
 const gmailScript = (key) => `// Asian City: gửi hóa đơn (PDF, ảnh) từ Gmail vào app. Chạy mỗi 15 phút.
 // Trong Gmail, gắn nhãn "${GMAIL_LABEL}" cho thư hóa đơn (tự động bằng bộ lọc).
 // Sau khi gửi xong, script gắn thêm nhãn "${GMAIL_DONE}" để không gửi lại.
 const KEY = '${key}';
 const ENDPOINT = '${S.cloud.SUPABASE_URL}/functions/v1/inbox';
 const LABEL = '${GMAIL_LABEL}', DONE = '${GMAIL_DONE}';
-// Thư khớp tìm kiếm này được tự gắn nhãn LABEL (sửa nếu cần). Thư lẻ khác: gắn nhãn bằng tay.
-const SEARCH = 'has:attachment (filename:pdf OR filename:jpg OR filename:jpeg OR filename:png) (faktura OR faktury OR fv OR invoice OR rechnung OR "hóa đơn") after:${S.addDays(S.addDays(S.todayISO().slice(0, 8) + '01', -1).slice(0, 8) + '01', -1).replace(/-/g, '/')} -in:sent -in:chats';
+// Chỉ lấy thư từ các nhà cung cấp này (tên miền email). Thêm/bớt rồi bấm Lưu.
+// Thư lẻ từ nơi khác: gắn nhãn LABEL bằng tay trong Gmail.
+const SUPPLIERS = [${gmailDomains().map((d) => `'${d}'`).join(', ')}];
+const SEARCH = SUPPLIERS.length ? 'from:(' + SUPPLIERS.join(' OR ') + ') has:attachment after:${S.addDays(S.addDays(S.todayISO().slice(0, 8) + '01', -1).slice(0, 8) + '01', -1).replace(/-/g, '/')} -in:sent -in:chats' : '';
 
 // Chạy hàm này một lần (nút ▶ Chạy) để cấp quyền và bật lịch chạy.
 function setup() {
@@ -1090,16 +1095,24 @@ async function openInvoiceFile(path) {
 const senderName = (f) => (String(f || '').match(/^\s*"?([^"<]+?)"?\s*</) || [, f || ''])[1];
 
 async function mountInbox(box) {
-  let items;
-  try { items = await S.cloud.inboxList('new'); }
+  let items, skipped = [];
+  const admin0 = S.me?.role === 'admin';
+  try { items = await S.cloud.inboxList('new'); if (admin0) skipped = await S.cloud.inboxList('ignored'); }
   catch (e) { box.innerHTML = `<h2>Hóa đơn từ Gmail</h2><div class="small" style="color:var(--accent)">${esc(e.message)}</div>`; return; }
-  const admin = S.me?.role === 'admin';
+  const admin = admin0;
   box.innerHTML = `<div class="card-head"><div><h2>Hóa đơn từ Gmail${items.length ? ` <span class="pill warn">${items.length} chờ nhập</span>` : ''}</h2><div class="small">Hóa đơn gửi qua email (nhà cung cấp nước ngoài, cửa hàng nhỏ). Mở file, gõ các dòng hàng vào, rồi lưu.</div></div>${admin ? '<button class="btn" id="gm-setup">Kết nối Gmail</button>' : ''}</div>
     ${items.length ? items.map((x) => `<div class="list-row" style="flex-wrap:wrap;gap:8px"><div style="flex:1;min-width:200px"><div class="strong">${esc(senderName(x.from_addr))}</div><div class="small">${esc(x.subject || '(không có tiêu đề)')}</div><div class="small">${x.mail_date ? fmtDate(x.mail_date.slice(0, 10)) + ' · ' : ''}${esc(x.file_name)}</div></div>
-      <div class="row"><button class="btn small" data-gopen="${esc(x.path)}">Xem file</button><button class="btn small primary" data-gin="${x.id}">Nhập</button><button class="btn small ghost" data-gskip="${x.id}">Bỏ qua</button></div></div>`).join('')
-      : `<div class="empty">Không có hóa đơn mới. Thư có nhãn “${GMAIL_LABEL}” trong Gmail sẽ hiện ở đây trong vòng 15 phút.</div>`}`;
+      <div class="row"><button class="btn small" data-gopen="${esc(x.path)}">Xem file</button><button class="btn small primary" data-gin="${x.id}">Nhập</button><button class="btn small ghost" data-gskip="${x.id}">Bỏ qua</button>${admin ? `<button class="btn small ghost" data-gdel="${x.id}">Xóa</button>` : ''}</div></div>`).join('')
+      : `<div class="empty">Không có hóa đơn mới. Thư có nhãn “${GMAIL_LABEL}” trong Gmail sẽ hiện ở đây trong vòng 15 phút.</div>`}
+    ${skipped.length ? `<div class="list-row" style="flex-wrap:wrap;gap:8px"><span class="small" style="flex:1">Đã bỏ qua ${skipped.length} file (${esc([...new Set(skipped.map((x) => senderName(x.from_addr)))].slice(0, 6).join(', '))}${new Set(skipped.map((x) => senderName(x.from_addr))).size > 6 ? '…' : ''}). File vẫn còn lưu trên máy chủ.</span><button class="btn small" id="gm-purge">Xóa hẳn ${skipped.length} file đã bỏ qua</button></div>` : ''}`;
   const again = () => mountInbox(box);
   box.querySelector('#gm-setup')?.addEventListener('click', () => gmailSetupDrawer());
+  const del = async (ids, what) => {
+    if (!confirm(`Xóa hẳn ${what}? File bị xóa khỏi máy chủ, không khôi phục được (thư gốc vẫn còn trong Gmail).`)) return;
+    try { const r = await S.cloud.callFunction('inbox', { action: 'delete', ids }); toast(`Đã xóa ${r.deleted} file`); again(); } catch (e) { toast(e.message); }
+  };
+  box.querySelectorAll('[data-gdel]').forEach((b) => (b.onclick = () => del([b.dataset.gdel], 'file này')));
+  box.querySelector('#gm-purge')?.addEventListener('click', () => del(skipped.map((x) => x.id), `${skipped.length} file đã bỏ qua`));
   box.querySelectorAll('[data-gopen]').forEach((b) => (b.onclick = () => openInvoiceFile(b.dataset.gopen)));
   box.querySelectorAll('[data-gin]').forEach((b) => (b.onclick = () => manualInvoiceDrawer(items.find((x) => x.id === b.dataset.gin), again)));
   box.querySelectorAll('[data-gskip]').forEach((b) => (b.onclick = async () => {
@@ -1178,7 +1191,7 @@ async function gmailSetupDrawer() {
           <li>Mở <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com → Dự án mới</a> bằng tài khoản Gmail nhận hóa đơn.</li>
           <li>Xóa hết nội dung có sẵn, dán đoạn dưới đây vào, bấm Lưu.</li>
           <li>Chọn hàm <b>setup</b> ở thanh trên, bấm <b>▶ Chạy</b>, rồi đồng ý cấp quyền (Google sẽ báo “ứng dụng chưa được xác minh”: bấm Nâng cao → Đi tới… vì đây là script của chính bạn).</li>
-          <li>Trong Gmail, tạo bộ lọc: thư từ nhà cung cấp gửi hóa đơn → <b>Gắn nhãn “${GMAIL_LABEL}”</b>. Có thể gắn nhãn bằng tay cho thư lẻ.</li></ol>
+          <li>Script chỉ lấy thư từ: <b>${esc(gmailDomains().join(', '))}</b>. Nhà cung cấp mới: thêm email của họ ở mục Nhà cung cấp rồi tạo lại script, hoặc sửa dòng SUPPLIERS trong script. Thư lẻ từ nơi khác: gắn nhãn <b>“${GMAIL_LABEL}”</b> bằng tay.</li></ol>
           <p style="color:var(--accent)"><b>Mã chỉ hiện một lần.</b> Đừng gửi đoạn script này cho người khác: ai có mã đều gửi được file vào app.</p>
           <textarea class="inp mono" id="gm-script" readonly style="width:100%;height:260px;font-size:12px">${esc(gmailScript(key))}</textarea>
           <div class="row" style="margin-top:8px"><button class="btn primary" id="gm-copy">Chép script</button></div>`
