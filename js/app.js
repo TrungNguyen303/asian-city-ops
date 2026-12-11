@@ -186,7 +186,7 @@ views['ban-hang'] = () => {
   const perStore = S.stores().map((s) => ({ s, rev: S.salesIn(s.id, from, to).reduce((a, x) => a + (x.revenueNet || 0), 0), qty: S.salesIn(s.id, from, to).reduce((a, x) => a + x.qty, 0) }));
   return `${demoNotice()}
   <div class="page-head"><div><div class="eyebrow">Bán hàng · ${esc(locName(L))}</div><h1>Doanh số<span class="dot">.</span></h1><p class="sub">Dữ liệu xuất từ Dotykačka, ghép với danh mục món để tính lượng nguyên liệu đã dùng.</p></div>
-    <div class="row"><button class="btn primary" data-act="import-sales">Nhập file Dotykačka (CSV)</button></div></div>
+    <div class="row">${S.mode === 'cloud' && S.me?.role === 'admin' ? '<button class="btn" data-act="pos-setup">Kết nối Dotykačka (webhook)</button>' : ''}<button class="btn primary" data-act="import-sales">Nhập file Dotykačka (CSV)</button></div></div>
   <div class="grid g3">${perStore.map((p) => `<div class="card kpi"><div class="label">${esc(p.s.name)}</div><div class="value" style="color:${COLORS[p.s.id]}">${money(p.rev)}</div><div class="meta">${nf(p.qty, 0)} phần · ${fmtDate(from)} – ${fmtDate(to)}</div></div>`).join('')}</div>
   <div class="card"><div class="card-head"><div><h2>Theo món</h2><div class="small">${rows.length} món · tổng ${money(total)}</div></div>
     <div class="row"><label class="field">Từ ngày<input type="date" id="s-from" value="${from}"></label><label class="field">Đến ngày<input type="date" id="s-to" value="${to}"></label><button class="btn" data-act="export-sales">Xuất CSV</button></div></div>
@@ -1208,6 +1208,34 @@ async function gmailSetupDrawer() {
   });
 }
 
+// ----- Dotykačka webhook (Obroty -> pos_events; turned into sales once the payload format is known) -----
+function posSetupDrawer() {
+  drawer(`<h2>Kết nối Dotykačka (webhook)</h2><p class="sub">Dotykačka tự gửi từng hóa đơn bán ra tới app ngay khi đóng bàn, không cần xuất file CSV.</p><div id="pos-body" class="small">Đang kiểm tra…</div>`, async (el) => {
+    el.style.width = 'min(760px, 100%)';
+    const body = el.querySelector('#pos-body');
+    const show = (st0, key) => {
+      const url = key ? `${S.cloud.SUPABASE_URL}/functions/v1/pos?e=obroty&k=${key}` : '';
+      body.innerHTML = `<p>${st0.hasKey ? `Đã có địa chỉ webhook (tạo ${fmtDate(st0.createdAt.slice(0, 10))}). ${st0.lastEvent ? `Lần nhận gần nhất: <b>${fmtDate(st0.lastEvent.received_at.slice(0, 10))} ${st0.lastEvent.received_at.slice(11, 16)} UTC</b>.` : 'Chưa nhận được gì từ Dotykačka.'}` : 'Chưa kết nối.'}</p>
+        ${key ? `<ol style="padding-left:18px;line-height:1.7">
+          <li>Trong Dotykačka (admin.dotykacka.cz) mở <b>Webhooki → Dodaj element webhook</b>.</li>
+          <li>Chọn <b>Obroty</b>, phương thức <b>POST</b>, dán địa chỉ dưới đây vào <b>Adres URL</b>, rồi lưu.</li>
+          <li>Bán thử một món ở bất kỳ cửa hàng nào và đóng hóa đơn.</li></ol>
+          <p style="color:var(--accent)"><b>Địa chỉ chỉ hiện một lần</b> và có mã bí mật: đừng gửi cho người khác.</p>
+          <input class="inp mono" id="pos-url" readonly value="${esc(url)}" style="width:100%;font-size:12px">
+          <div class="row" style="margin-top:8px"><button class="btn primary" id="pos-copy">Chép địa chỉ</button></div>`
+        : `<div class="row" style="margin-top:8px"><button class="btn primary" id="pos-new">${st0.hasKey ? 'Tạo địa chỉ mới' : 'Tạo địa chỉ webhook'}</button></div>`}`;
+      body.querySelector('#pos-copy')?.addEventListener('click', async () => { const t = body.querySelector('#pos-url'); try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand('copy'); } toast('Đã chép địa chỉ'); });
+      body.querySelector('#pos-new')?.addEventListener('click', async (e) => {
+        if (st0.hasKey && !confirm('Địa chỉ cũ sẽ ngừng hoạt động cho tới khi dán địa chỉ mới vào Dotykačka. Tiếp tục?')) return;
+        e.target.disabled = true;
+        try { const { key: k } = await S.cloud.callFunction('pos', { action: 'new-key' }); show(await S.cloud.callFunction('pos', { action: 'key-status' }), k); }
+        catch (err) { toast(err.message); e.target.disabled = false; }
+      });
+    };
+    try { show(await S.cloud.callFunction('pos', { action: 'key-status' })); } catch (e) { body.textContent = e.message; }
+  });
+}
+
 // ----- Shelf QR labels -----
 views['nhan-qr'] = () => {
   const grp = sessionStorage.qrGroup || '';
@@ -1359,6 +1387,7 @@ document.addEventListener('click', (e) => {
   if (act === 'remove-demo' && confirm('Xóa toàn bộ doanh số, nhập hàng, chuyển kho và kiểm kho mẫu? Danh mục và công thức được giữ nguyên.')) { S.removeDemo(); toast('Đã xóa dữ liệu mẫu'); }
   if (act === 'reset' && confirm('Xóa mọi thay đổi và nạp lại dữ liệu từ file Excel gốc (kèm dữ liệu mẫu)?')) { S.resetToSeed(true); toast('Đã khôi phục'); }
   if (act === 'import-sales') importSalesDrawer();
+  if (act === 'pos-setup') posSetupDrawer();
   if (act === 'new-dish') dishDrawer(null);
   if (act === 'new-ing') ingDrawer(null);
   if (act === 'new-supplier') supDrawer(null);
