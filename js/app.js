@@ -236,7 +236,7 @@ function importSalesDrawer() {
       el.querySelector('#imp-map').innerHTML = `<h3>Ghép cột</h3><div class="form-grid" style="margin-top:10px">
         <label class="field">Tên món *<select id="c-name">${opts(guess(/nazwa|název|name|produkt|product|tên|položka/i))}</select></label>
         <label class="field">Số lượng *<select id="c-qty">${opts(guess(/ilo|množ|qty|quant|số lượng|szt|ks/i))}</select></label>
-        <label class="field">Doanh thu chưa VAT<select id="c-net">${opts(guess(/netto|bez dph|net|chưa vat|bez vat/i))}</select></label>
+        <label class="field">Doanh thu chưa VAT<select id="c-net">${opts([/^(?!.*(średnia|srednia|cena|price|průměr)).*(warto|obr[oó]t|sprzeda|tr[zž]ba|revenue|sales).*(netto|bez dph|net\b)/i, /^(?!.*(średnia|srednia|cena|price|průměr)).*(netto|bez dph|chưa vat|bez vat)/i].map(guess).find((i) => i >= 0) ?? -1)}</select></label>
         <label class="field">Ngày<select id="c-date">${opts(guess(/^data|datum|date|ngày|dzień/i))}</select></label>
       </div><div id="imp-prev" style="margin-top:14px"></div><div class="row end" style="margin-top:14px"><button class="btn" id="imp-check">Kiểm tra</button><button class="btn primary" id="imp-go" disabled>Nhập doanh số</button></div>`;
       let parsed = [], decisions = new Map();
