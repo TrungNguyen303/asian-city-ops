@@ -19,6 +19,7 @@ function fresh(withDemo = true) {
   s.invoices = [];
   s.invoiceMaps = [];
   s.ksefIgnored = [];
+  s.expenses = [];
   s.orders = []; // supplier orders: {id,date,supplierId,locationId,status:'ordered'|'received',lines:[{ingredientId,buyQty,buyUnit,factor,qty,price}]}
   s.counts = []; // stock counts: {id,date,locationId,by,lines:[{ingredientId,qty}]}
   s.ui = { location: 'ALL' };
@@ -43,6 +44,7 @@ function migrate(s) {
   s.invoices ||= []; // imported KSeF invoices: {id, number, date, supplierId, nip, sellerName, net, gross, mode, lines}
   s.invoiceMaps ||= []; // remembered invoice line -> ingredient: {nip, key, ingredientId|null (ignored), factor}
   s.ksefIgnored ||= []; // KSeF numbers the user chose to skip (not kitchen purchases)
+  s.expenses ||= []; // operating costs for the P&L: {id, month, date, locationId (store or SHARED), category, amount (net), source, ref, supplierId}
   (s.dishes || []).forEach((d) => { d.aliases ||= []; }); // other names the dish is sold under in Dotykačka (normalised)
   return s;
 }
@@ -280,3 +282,88 @@ export async function reloadCloud() {
   return true;
 }
 export const saveUi = () => localStorage.setItem(KEY + ':ui', JSON.stringify(state.ui));
+
+// ---------- profit & loss ----------
+export const EXP_CATS = [
+  ['wages', 'Lương & ZUS'], ['rent', 'Thuê mặt bằng'], ['utilities', 'Điện, nước, gas'],
+  ['delivery', 'Phí app giao hàng (Wolt, Glovo, Uber…)'], ['cards', 'Phí thẻ & ngân hàng'], ['packaging', 'Bao bì & đồ dùng một lần'],
+  ['cleaning', 'Vệ sinh & hóa chất'], ['repairs', 'Sửa chữa & bảo trì'], ['marketing', 'Marketing'],
+  ['services', 'Kế toán, phần mềm, dịch vụ'], ['other', 'Chi phí khác'],
+];
+export const expCat = (k) => (EXP_CATS.find((c) => c[0] === k) || [k, k])[1];
+export function monthRange(month) {
+  const [y, m] = month.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { from: `${month}-01`, to: `${month}-${String(last).padStart(2, '0')}` };
+}
+// dates on which stock was counted (or an opening stock entered) at a location
+function stockTakes(locId) {
+  return [...new Set([...state.counts.filter((c) => c.locationId === locId).map((c) => c.date), ...state.snapshots.filter((s) => s.locationId === locId).map((s) => s.date)])].sort();
+}
+const takeNear = (takes, lo, hi) => takes.filter((d) => d >= lo && d <= hi).pop() || null;
+const valueOf = (ingId, qty, price) => qty * (price ?? unitCost(ingId) ?? 0);
+
+// Food & drink cost of a location for a month.
+// stock: opening count + purchases + transfers in − transfers out − closing count (counts within a few days of the month edges);
+// purchases: what came in during the month (used when a count is missing).
+export function foodCost(locId, month) {
+  const { from, to } = monthRange(month);
+  const inMonth = (d) => d >= from && d <= to;
+  let purchases = 0, noPrice = 0;
+  for (const r of state.receipts) if (r.locationId === locId && inMonth(r.date)) { if (r.unitPrice == null && unitCost(r.ingredientId) == null) noPrice++; purchases += valueOf(r.ingredientId, Number(r.qty), r.unitPrice); }
+  for (const t of state.transfers) if (inMonth(t.date)) { if (t.to === locId) purchases += valueOf(t.ingredientId, Number(t.qty)); if (t.from === locId) purchases -= valueOf(t.ingredientId, Number(t.qty)); }
+  const takes = stockTakes(locId);
+  const open = takeNear(takes, addDays(from, -4), from), close = takeNear(takes, addDays(to, -3), addDays(to, 1));
+  let stock = null;
+  if (open && close && open < close) {
+    const ids = new Set([...state.receipts, ...state.snapshots].filter((x) => x.locationId === locId).map((x) => x.ingredientId));
+    state.transfers.forEach((t) => { if (t.to === locId || t.from === locId) ids.add(t.ingredientId); });
+    state.counts.forEach((c) => { if (c.locationId === locId) c.lines.forEach((l) => ids.add(l.ingredientId)); });
+    stock = 0;
+    for (const id of ids) {
+      // an ingredient left off a count gets the app's expected stock for that day, not an older count
+      const at = (d) => { const x = baseline(locId, id, d); return x.date === d ? x.qty : expectedAt(locId, id, d).expected; };
+      const a = at(open), b = at(close), f = flows(locId, id, open, close);
+      const used = a + f.receipts + f.tIn - f.tOut - b;
+      if (used && unitCost(id) == null) noPrice++;
+      stock += valueOf(id, used);
+    }
+  }
+  return { method: stock != null ? 'stock' : purchases ? 'purchases' : 'none', value: stock ?? purchases, stock, purchases, open, close, noPrice };
+}
+// what the dishes sold should have used, by recipe (for comparison with the actual cost)
+export function recipeCost(locId, month) {
+  const { from, to } = monthRange(month);
+  let value = 0, covered = 0, portions = 0;
+  for (const s of salesIn(locId, from, to)) { portions += s.qty; const pc = portionCost(s.dishId); if (pc != null) { value += pc * s.qty; covered += s.qty; } }
+  return { value, covered, portions };
+}
+
+export function pnl(month) {
+  const { from, to } = monthRange(month);
+  const ids = stores().map((l) => l.id);
+  const exp = state.expenses.filter((e) => e.month === month);
+  const col = (id) => {
+    const sales = salesIn(id, from, to);
+    const net = sales.reduce((a, s) => a + (s.revenueNet || 0), 0);
+    const disc = sales.reduce((a, s) => a + (s.discountNet || 0), 0);
+    const food = foodCost(id, month);
+    const costs = Object.fromEntries(EXP_CATS.map(([k]) => [k, 0]));
+    exp.filter((e) => e.locationId === id).forEach((e) => { costs[e.category] = (costs[e.category] || 0) + Number(e.amount || 0); });
+    return { id, net, disc, hasDisc: sales.some((s) => s.discountNet != null), food, recipe: recipeCost(id, month), costs };
+  };
+  const cols = ids.map(col);
+  const shared = Object.fromEntries(EXP_CATS.map(([k]) => [k, 0]));
+  exp.filter((e) => !ids.includes(e.locationId)).forEach((e) => { shared[e.category] = (shared[e.category] || 0) + Number(e.amount || 0); });
+  const kho = state.locations.find((l) => l.type !== 'store') ? foodCost(state.locations.find((l) => l.type !== 'store').id, month) : null;
+  const khoLoss = kho?.method === 'stock' ? kho.stock : 0; // warehouse shrinkage is a shared cost; without counts its purchases are just stock
+  const sharedTotal = Object.values(shared).reduce((a, b) => a + b, 0) + khoLoss;
+  const netAll = cols.reduce((a, c) => a + c.net, 0);
+  for (const c of cols) {
+    c.costTotal = Object.values(c.costs).reduce((a, b) => a + b, 0);
+    c.gp = c.net - c.food.value;
+    c.sharedPart = netAll ? sharedTotal * (c.net / netAll) : sharedTotal / cols.length;
+    c.op = c.gp - c.costTotal - c.sharedPart;
+  }
+  return { month, cols, shared, khoLoss, kho, sharedTotal, netAll };
+}

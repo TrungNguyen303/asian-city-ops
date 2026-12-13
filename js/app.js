@@ -42,6 +42,7 @@ const ICONS = {
   sales: ic('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
   box: ic('<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>'),
   cart: ic('<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.2a2 2 0 0 0 2 1.6h8.2a2 2 0 0 0 2-1.5L21.5 8H6"/>'),
+  coin: ic('<circle cx="12" cy="12" r="9"/><path d="M15 9.5c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .8-3 2s1.3 1.7 3 2 3 .8 3 2-1.3 2-3 2c-1.4 0-2.5-.5-3-1.5M12 6.5V8M12 16v1.5"/>'),
   menu: ic('<path d="M4 5h16M4 12h16M4 19h10"/>'),
   book: ic('<path d="M4 4h6a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H4zM20 4h-6a3 3 0 0 0-3 3"/><path d="M20 4v14h-7"/>'),
   tag: ic('<path d="M20 12 12 20 3 11V3h8z"/><circle cx="7.5" cy="7.5" r="1.5"/>'),
@@ -51,6 +52,7 @@ const ICONS = {
 const NAV = [
   ['tong-quan', 'Tổng quan', 'home'],
   ['ban-hang', 'Bán hàng', 'sales'],
+  ['lai-lo', 'Lãi lỗ', 'coin'],
   ['kho', 'Kho', 'box'],
   ['mua-hang', 'Mua hàng', 'cart'],
   ['thuc-don', 'Thực đơn', 'menu'],
@@ -58,6 +60,11 @@ const NAV = [
   ['danh-muc', 'Nguyên liệu & NCC', 'tag'],
   ['cai-dat', 'Dữ liệu & cài đặt', 'gear'],
 ];
+
+// wages and other costs are for admins only (the expenses table is admin-only in the database)
+const canCost = () => S.mode !== 'cloud' || S.me?.role === 'admin';
+const costLocOptions = (sel) => S.stores().map((l) => `<option value="${l.id}" ${l.id === sel ? 'selected' : ''}>${esc(l.name)}</option>`).join('') + `<option value="SHARED" ${sel === 'SHARED' ? 'selected' : ''}>Chung cả 3 quán (chia theo doanh thu)</option>`;
+const costCatOptions = (sel) => S.EXP_CATS.map(([k, n]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(n)}</option>`).join('');
 
 // ---------- shared computations ----------
 function checkItems() {
@@ -93,7 +100,7 @@ function renderShell(route) {
   const l = S.loc(curLoc());
   $('#loc-hint').textContent = l ? (l.type === 'warehouse' ? 'Kho trung tâm cấp hàng cho 3 cửa hàng' : `Cửa hàng · ${l.address || 'Warszawa'}`) : '3 cửa hàng + kho trung tâm';
   const checks = checkItems().length;
-  $('#nav').innerHTML = NAV.map(([id, label, icon]) => `<a href="#/${id}" class="${route === id ? 'active' : ''}">${ICONS[icon]}<span>${label}</span>${id === 'kho' && checks ? `<span class="count">${checks}</span>` : ''}${id === 'mua-hang' && st().orders.some((o) => o.status === 'ordered') ? `<span class="count">${st().orders.filter((o) => o.status === 'ordered').length}</span>` : ''}</a>`).join('');
+  $('#nav').innerHTML = NAV.filter(([id]) => id !== 'lai-lo' || canCost()).map(([id, label, icon]) => `<a href="#/${id}" class="${route === id ? 'active' : ''}">${ICONS[icon]}<span>${label}</span>${id === 'kho' && checks ? `<span class="count">${checks}</span>` : ''}${id === 'mua-hang' && st().orders.some((o) => o.status === 'ordered') ? `<span class="count">${st().orders.filter((o) => o.status === 'ordered').length}</span>` : ''}</a>`).join('');
 }
 
 function demoNotice() {
@@ -242,15 +249,18 @@ function importSalesDrawer() {
         <label class="field">Số lượng *<select id="c-qty">${opts(guess(/ilo|množ|qty|quant|số lượng|szt|ks/i))}</select></label>
         <label class="field">Doanh thu chưa VAT<select id="c-net">${opts([/^(?!.*(średnia|srednia|cena|price|průměr)).*(warto|obr[oó]t|sprzeda|tr[zž]ba|revenue|sales).*(netto|bez dph|net\b)/i, /^(?!.*(średnia|srednia|cena|price|průměr)).*(netto|bez dph|chưa vat|bez vat)/i].map(guess).find((i) => i >= 0) ?? -1)}</select></label>
         <label class="field">Doanh thu có VAT<select id="c-gross">${opts([/^(?!.*(średnia|srednia|cena|price|průměr)).*(warto|obr[oó]t|sprzeda|tr[zž]ba|revenue|sales).*(brutto|s dph|gross)/i, /^(?!.*(średnia|srednia|cena|price|průměr)).*(brutto|s dph|có vat)/i].map(guess).find((i) => i >= 0) ?? -1)}</select></label>
+        <label class="field">Giảm giá (Rabat)<select id="c-disc">${opts([/^(?!.*(średnia|srednia|cena|price|průměr)).*(rabat|discount|sleva|zniżk|giảm).*(netto|bez dph|net\b)/i, /^(?!.*(średnia|srednia|cena|price|průměr)).*(rabat|discount|sleva|zniżk|giảm)/i].map(guess).find((i) => i >= 0) ?? -1)}</select></label>
         <label class="field">Ngày<select id="c-date">${opts(guess(/^data|datum|date|ngày|dzień/i))}</select></label>
       </div><div id="imp-prev" style="margin-top:14px"></div><div class="row end" style="margin-top:14px"><button class="btn" id="imp-check">Kiểm tra</button><button class="btn primary" id="imp-go" disabled>Nhập doanh số</button></div>`;
       let parsed = [], decisions = new Map();
       const check = () => {
         const c = (id) => +el.querySelector(id).value;
-        const [ni, qi, vi, di, gi] = [c('#c-name'), c('#c-qty'), c('#c-net'), c('#c-date'), c('#c-gross')];
+        const [ni, qi, vi, di, gi, ri] = [c('#c-name'), c('#c-qty'), c('#c-net'), c('#c-date'), c('#c-gross'), c('#c-disc')];
+        // a gross discount (Rabat brutto) is turned into net with the row's own net/gross ratio
+        const discGross = ri >= 0 && /brutto|gross|s dph/i.test(head[ri] || '');
         const locId = el.querySelector('#imp-loc').value, defDate = el.querySelector('#imp-date').value;
         if (ni < 0 || qi < 0) { el.querySelector('#imp-prev').innerHTML = '<span class="pill check">Cần chọn cột tên món và số lượng.</span>'; return; }
-        parsed = rows.slice(1).map((r) => ({ name: r[ni], qty: toNum(r[qi]), net: vi >= 0 ? toNum(r[vi]) : 0, gross: gi >= 0 ? toNum(r[gi]) : null, date: (di >= 0 && toISO(r[di])) || defDate })).filter((r) => r.name && r.qty);
+        parsed = rows.slice(1).map((r) => ({ name: r[ni], qty: toNum(r[qi]), net: vi >= 0 ? toNum(r[vi]) : 0, gross: gi >= 0 ? toNum(r[gi]) : null, disc: ri < 0 ? null : !discGross ? toNum(r[ri]) : (vi >= 0 && gi >= 0 && toNum(r[gi]) ? toNum(r[ri]) * toNum(r[vi]) / toNum(r[gi]) : toNum(r[ri]) / 1.08), date: (di >= 0 && toISO(r[di])) || defDate })).filter((r) => r.name && r.qty);
         parsed.forEach((p) => { p.dish = S.matchDish(p.name, locId); });
         // Names not in the menu (new dish, renamed dish, one-off special): link or create, remembered next time.
         const unk = new Map();
@@ -296,7 +306,7 @@ function importSalesDrawer() {
         // replacing a day's import for a store avoids double counting when the same export is loaded twice
         st().sales = st().sales.filter((s) => !(s.locationId === locId && dates.has(s.date) && !s.demo));
         const agg = new Map();
-        for (const p of ok) { const k = p.date + '|' + p.dish.id; const x = agg.get(k) || { date: p.date, locationId: locId, dishId: p.dish.id, qty: 0, revenueNet: 0, revenueGross: p.gross == null ? null : 0 }; x.qty += p.qty; x.revenueNet += p.net; if (p.gross != null) x.revenueGross = (x.revenueGross || 0) + p.gross; agg.set(k, x); }
+        for (const p of ok) { const k = p.date + '|' + p.dish.id; const x = agg.get(k) || { date: p.date, locationId: locId, dishId: p.dish.id, qty: 0, revenueNet: 0, revenueGross: p.gross == null ? null : 0, discountNet: p.disc == null ? null : 0 }; x.qty += p.qty; x.revenueNet += p.net; if (p.gross != null) x.revenueGross = (x.revenueGross || 0) + p.gross; if (p.disc != null) x.discountNet = S.round((x.discountNet || 0) + Math.abs(p.disc), 2); agg.set(k, x); }
         st().sales.push(...agg.values());
         S.save(); close(); toast(`Đã nhập ${agg.size} dòng doanh số cho ${locId}` + (made ? ` · ${made} món mới` : '') + (linked ? ` · ${linked} tên đã ghép` : ''));
       };
@@ -938,7 +948,7 @@ async function mountKsefConn(box) {
 
 function ksefDrawer(pre = [], onSaved = null) {
   drawer(`<h2>${pre.length ? 'Hóa đơn mới từ KSeF' : 'Nhập hóa đơn KSeF'}</h2>
-    ${pre.length ? '<p class="sub">Kiểm tra từng hóa đơn, gắn dòng hàng với nguyên liệu (chỉ lần đầu), rồi lưu. Bấm “Bỏ qua” với hóa đơn không phải hàng cho bếp (điện, thuê nhà…).</p>' : ''}<p class="sub" ${pre.length ? 'hidden' : ''}>Tải file XML hóa đơn mua hàng từ KSeF (Aplikacja Podatnika KSeF → Faktury zakupowe → pobierz XML), rồi chọn ở đây. Có thể chọn nhiều file một lúc.</p>
+    ${pre.length ? '<p class="sub">Kiểm tra từng hóa đơn, gắn dòng hàng với nguyên liệu (chỉ lần đầu), rồi lưu. Hóa đơn điện, thuê nhà, phí app…: chọn “Cách ghi: Chi phí hoạt động” để vào lãi lỗ. “Bỏ qua” khi không liên quan tới quán.</p>' : ''}<p class="sub" ${pre.length ? 'hidden' : ''}>Tải file XML hóa đơn mua hàng từ KSeF (Aplikacja Podatnika KSeF → Faktury zakupowe → pobierz XML), rồi chọn ở đây. Có thể chọn nhiều file một lúc.</p>
     <label class="field" style="margin-top:14px;${pre.length ? 'display:none' : ''}">File XML<input type="file" id="kx-file" accept=".xml,text/xml" multiple></label>
     <div id="kx-body" style="margin-top:16px"></div>`, (el, close) => {
     el.style.width = 'min(980px, 100%)';
@@ -955,18 +965,24 @@ function ksefDrawer(pre = [], onSaved = null) {
         const dup = st().invoices.find((x) => (inv.ksefNumber && x.ksefNumber === inv.ksefNumber) || (x.nip === inv.nip && x.number === inv.number));
         const hasReceipts = st().receipts.some((r) => r.invoice && r.invoice === inv.number);
         inv.supplierId ??= sup?.id || mainSupplierByName(inv.sellerName);
-        inv.mode ??= hasReceipts ? 'price' : 'receive';
+        const cc = canCost() && S.supplier(inv.supplierId)?.costCategory;
+        inv.mode ??= cc ? 'expense' : hasReceipts ? 'price' : 'receive';
+        inv.expCat ??= cc || 'other';
+        inv.expLoc ??= 'SHARED';
+        const netSum = inv.lines.reduce((a, l) => a + l.qty * l.net, 0);
         inv.locationId ??= 'KHO';
         inv.lines.forEach((l) => { if (l.map === undefined) l.map = lineMatch(inv, l); });
         return `<div class="card" style="box-shadow:none;border:1px solid var(--line);padding:16px;margin-bottom:14px">
           <div class="card-head"><div><h3>${esc(inv.sellerName)} · ${esc(inv.number)}</h3><div class="small">NIP ${esc(inv.nip)} · ${fmtDate(inv.date)} · ${inv.lines.length} dòng${inv.gross != null ? ` · ${nf(inv.gross)} ${esc(inv.currency)} brutto` : ''}${inv.invoiceType && inv.invoiceType !== 'Vat' ? ` · <b>${esc(inv.invoiceType === 'Kor' ? 'Hóa đơn điều chỉnh' : inv.invoiceType)}</b>` : ''}</div></div><div class="row">${dup ? '<span class="pill check">Đã nhập trước đây</span>' : ''}<button class="btn small" data-kdrop="${k}">Bỏ qua</button></div></div>
           <div class="form-grid">
-            <label class="field">Nhà cung cấp trong app<select data-kx="${k}" data-kf="supplierId">${st().suppliers.map((s) => `<option value="${s.id}" ${s.id === inv.supplierId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
-            <label class="field">Cách ghi<select data-kx="${k}" data-kf="mode"><option value="receive" ${inv.mode === 'receive' ? 'selected' : ''}>Ghi nhập kho + giá</option><option value="price" ${inv.mode === 'price' ? 'selected' : ''}>Chỉ cập nhật giá (hàng đã nhập)</option></select></label>
+            <label class="field">Nhà cung cấp trong app<select data-kx="${k}" data-kf="supplierId"><option value="__new" ${inv.supplierId === '__new' ? 'selected' : ''}>+ Thêm mới: ${esc(inv.sellerName || inv.nip)}</option>${st().suppliers.map((s) => `<option value="${s.id}" ${s.id === inv.supplierId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+            <label class="field">Cách ghi<select data-kx="${k}" data-kf="mode"><option value="receive" ${inv.mode === 'receive' ? 'selected' : ''}>Ghi nhập kho + giá</option><option value="price" ${inv.mode === 'price' ? 'selected' : ''}>Chỉ cập nhật giá (hàng đã nhập)</option>${canCost() || inv.mode === 'expense' ? `<option value="expense" ${inv.mode === 'expense' ? 'selected' : ''}>Chi phí hoạt động (điện, thuê nhà, phí app…)</option>` : ''}</select></label>
             ${inv.mode === 'receive' ? `<label class="field">Nơi nhận<select data-kx="${k}" data-kf="locationId">${locOptions(inv.locationId)}</select></label>` : ''}
+            ${inv.mode === 'expense' ? `<label class="field">Khoản chi<select data-kx="${k}" data-kf="expCat">${costCatOptions(inv.expCat)}</select></label><label class="field">Cho quán<select data-kx="${k}" data-kf="expLoc">${costLocOptions(inv.expLoc)}</select></label>` : ''}
           </div>
-          ${!sup ? `<p class="small" style="margin:8px 0 0">Lần đầu thấy NIP này: app sẽ lưu NIP${/^Nhà cung cấp /.test(S.supplier(inv.supplierId)?.name || '') ? ' và đổi tên mẫu thành tên thật trên hóa đơn' : ''} cho nhà cung cấp đã chọn.</p>` : ''}
+          ${!sup && inv.supplierId !== '__new' ? `<p class="small" style="margin:8px 0 0">Lần đầu thấy NIP này: app sẽ lưu NIP${/^Nhà cung cấp /.test(S.supplier(inv.supplierId)?.name || '') ? ' và đổi tên mẫu thành tên thật trên hóa đơn' : ''} cho nhà cung cấp đã chọn.</p>` : ''}
           ${hasReceipts && inv.mode === 'receive' ? '<p class="small" style="margin:8px 0 0;color:var(--accent)">Đã có phiếu nhập cùng số hóa đơn. Chọn “Chỉ cập nhật giá” để tránh nhập kho hai lần.</p>' : ''}
+          ${inv.mode === 'expense' ? `<p style="margin:10px 0 0">Ghi vào lãi lỗ tháng ${esc(inv.date.slice(5, 7))}/${esc(inv.date.slice(0, 4))}: <b>${money(netSum)}</b> chưa VAT (${inv.lines.length} dòng: ${esc(inv.lines.slice(0, 3).map((l) => l.name).join('; '))}${inv.lines.length > 3 ? '…' : ''}). Không nhập kho.</p>` : `
           <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Dòng hóa đơn</th><th class="num">SL</th><th class="num">Giá netto</th><th>Nguyên liệu</th><th class="num">1 ĐV HĐ =</th><th class="num">Giá / ĐV chuẩn</th></tr></thead><tbody>
           ${inv.lines.map((l, j) => {
             const i = l.map.ingredientId ? S.ing(l.map.ingredientId) : null;
@@ -978,7 +994,7 @@ function ksefDrawer(pre = [], onSaved = null) {
               <td><select class="inp" data-kl="${k}:${j}" data-kk="ingredientId" style="max-width:200px"><option value="">— chọn —</option><option value="__skip" ${l.map.ingredientId === null ? 'selected' : ''}>Không theo dõi</option>${ingOptions(l.map.ingredientId || '')}</select></td>
               <td class="num">${i ? `<input class="inp" type="number" step="any" data-kl="${k}:${j}" data-kk="factor" value="${l.map.factor}" style="width:70px"> <span class="small">${esc(i.unit)}</span>` : ''}</td>
               <td class="num">${per != null ? `${nf(per)} zł/${esc(i.unit)}${ch != null && Math.abs(ch) >= 1 ? `<div><span class="pill ${ch > 5 ? 'check' : ch < -1 ? 'ok' : 'warn'}">${ch > 0 ? '+' : ''}${nf(ch, 0)}%</span></div>` : ''}` : '—'}</td></tr>`;
-          }).join('')}</tbody></table></div></div>`;
+          }).join('')}</tbody></table></div>`}</div>`;
       }).join('') + (invs.length ? `<div class="row end"><span class="small">Dòng “— chọn —” sẽ bị bỏ qua. Lựa chọn được nhớ cho lần sau theo NIP.</span><button class="btn primary" id="kx-save">Lưu ${invs.length} hóa đơn</button></div>` : '');
       el.querySelectorAll('[data-kx]').forEach((s) => (s.onchange = () => { invs[s.dataset.kx][s.dataset.kf] = s.value; draw(); }));
       el.querySelectorAll('[data-kl]').forEach((s) => (s.onchange = () => {
@@ -999,17 +1015,33 @@ function ksefDrawer(pre = [], onSaved = null) {
 }
 function mainSupplierByName(name) {
   const n = normKey(name);
-  return st().suppliers.find((s) => normKey(s.name) === n)?.id || st().suppliers[0].id;
+  return st().suppliers.find((s) => normKey(s.name) === n)?.id || '__new';
+}
+function newSupplierId() {
+  const max = Math.max(0, ...st().suppliers.map((s) => +String(s.id).replace(/\D/g, '') || 0));
+  return 'NCC' + String(max + 1).padStart(3, '0');
 }
 
 function importInvoices(invs) {
-  let rec = 0, prices = 0;
+  let rec = 0, prices = 0, costs = 0;
   for (const inv of invs) {
+    if (inv.supplierId === '__new') {
+      inv.supplierId = newSupplierId();
+      st().suppliers.push({ id: inv.supplierId, name: inv.sellerName || inv.nip, nip: inv.nip, group: inv.mode === 'expense' ? 'Chi phí' : '', contact: '', phone: '', email: '', note: 'Tạo từ hóa đơn' });
+    }
     const sup = S.supplier(inv.supplierId);
     if (!sup.nip) sup.nip = inv.nip;
     if (/^Nhà cung cấp /.test(sup.name) && inv.sellerName) { sup.note = [sup.note, `Tên mẫu cũ: ${sup.name}`].filter(Boolean).join(' · '); sup.name = inv.sellerName; }
     const lines = [];
-    for (const l of inv.lines) {
+    if (inv.mode === 'expense') {
+      // operating cost: goes to the P&L, not to stock; the category is remembered for this supplier
+      const amount = S.round(inv.expAmount ?? inv.lines.reduce((a, l) => a + l.qty * l.net, 0), 2);
+      st().expenses = st().expenses.filter((e) => !(e.source !== 'manual' && e.ref === inv.number && e.supplierId === sup.id));
+      st().expenses.push({ id: S.uid('CP'), month: inv.date.slice(0, 7), date: inv.date, locationId: inv.expLoc || 'SHARED', category: inv.expCat || 'other', amount, source: inv.source || (inv.ksefNumber ? 'ksef' : 'xml'), ref: inv.number, supplierId: sup.id, note: inv.sellerName || null });
+      sup.costCategory = inv.expCat || 'other';
+      costs++;
+    }
+    for (const l of inv.mode === 'expense' ? [] : inv.lines) {
       const m = l.map;
       if (m.ingredientId === undefined) continue;
       if (!inv.manual) st().invoiceMaps = st().invoiceMaps.filter((x) => !(x.nip === inv.nip && x.key === m.key));
@@ -1033,7 +1065,7 @@ function importInvoices(invs) {
     st().invoices.push({ id: inv.savedId, source: inv.source || (inv.ksefNumber ? 'ksef' : 'xml'), filePath: inv.filePath || null, ksefNumber: inv.ksefNumber || null, number: inv.number, date: inv.date, supplierId: sup.id, nip: inv.nip, sellerName: inv.sellerName, gross: inv.gross, mode: inv.mode, lines, importedAt: S.todayISO() });
   }
   S.save();
-  return inv_summary(invs.length, rec, prices);
+  return inv_summary(invs.length, rec, prices) + (costs ? ` · ${costs} khoản chi vào lãi lỗ` : '');
 }
 const inv_summary = (n, rec, prices) => `Đã lưu ${n} hóa đơn` + (rec ? ` · ${rec} dòng nhập kho` : '') + (prices ? ` · ${prices} giá cập nhật` : '');
 
@@ -1053,7 +1085,7 @@ MUA['hoa-don'] = () => {
     ${changes.slice(0, 10).map((c) => `<div class="list-row"><div style="flex:1"><div class="strong">${esc(c.i.name)}</div><div class="small">${nf(c.prev.unitPrice)} → ${nf(c.last.unitPrice)} zł/${esc(c.i.unit)} · ${fmtDate(c.last.date)} · ${esc(S.supplier(c.last.supplierId)?.name)}</div></div><span class="pill ${c.pct > 0 ? 'check' : 'ok'}">${c.pct > 0 ? '+' : ''}${nf(c.pct, 0)}%</span></div>`).join('')}</div>` : ''}
   <div class="card"><h2>Đã nhập (${list.length})</h2>
     ${list.length ? `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Ngày</th><th>Số hóa đơn</th><th>Nhà cung cấp</th><th class="num">Dòng</th><th class="num">Netto (dòng đã gắn)</th><th>Cách ghi</th><th>Nguồn</th></tr></thead><tbody>
-    ${list.map((x) => `<tr><td>${fmtDate(x.date)}</td><td class="strong">${esc(x.number)}</td><td>${esc(x.sellerName)}${x.nip ? `<div class="small">NIP ${esc(x.nip)}</div>` : ''}</td><td class="num">${x.lines.length}</td><td class="num">${money(x.lines.reduce((a, l) => a + l.qty * l.unitPrice, 0))}</td><td>${x.mode === 'receive' ? '<span class="pill ok">Nhập kho + giá</span>' : '<span class="pill">Chỉ giá</span>'}</td><td>${{ gmail: 'Email', ksef: 'KSeF', xml: 'File XML' }[x.source] || 'KSeF'}${x.filePath ? ` · <a href="#" data-gfile="${esc(x.filePath)}">file</a>` : ''}</td></tr>`).join('')}
+    ${list.map((x) => `<tr><td>${fmtDate(x.date)}</td><td class="strong">${esc(x.number)}</td><td>${esc(x.sellerName)}${x.nip ? `<div class="small">NIP ${esc(x.nip)}</div>` : ''}</td><td class="num">${x.lines.length}</td><td class="num">${money(x.lines.reduce((a, l) => a + l.qty * l.unitPrice, 0))}</td><td>${x.mode === 'receive' ? '<span class="pill ok">Nhập kho + giá</span>' : x.mode === 'expense' ? '<span class="pill warn">Chi phí</span>' : '<span class="pill">Chỉ giá</span>'}</td><td>${{ gmail: 'Email', ksef: 'KSeF', xml: 'File XML' }[x.source] || 'KSeF'}${x.filePath ? ` · <a href="#" data-gfile="${esc(x.filePath)}">file</a>` : ''}</td></tr>`).join('')}
     </tbody></table></div>` : '<div class="empty">Chưa có hóa đơn nào.</div>'}</div>`;
 };
 
@@ -1158,7 +1190,8 @@ async function mountInbox(box) {
 
 function manualInvoiceDrawer(item, onDone) {
   const sup0 = st().suppliers.find((s) => s.email && item.from_addr?.toLowerCase().includes(s.email.toLowerCase())) || st().suppliers[0];
-  const f = { supplierId: sup0.id, nip: sup0.nip || '', number: '', date: (item.mail_date || item.received_at).slice(0, 10), gross: '', mode: 'receive', locationId: 'KHO' };
+  const cc0 = canCost() && sup0.costCategory;
+  const f = { supplierId: sup0.id, nip: sup0.nip || '', number: '', date: (item.mail_date || item.received_at).slice(0, 10), gross: '', mode: cc0 ? 'expense' : 'receive', locationId: 'KHO', expCat: cc0 || 'other', expLoc: 'SHARED', net: '' };
   const rows = [{ ingredientId: '', qty: '', price: '' }];
   const wide = matchMedia('(min-width: 900px)').matches;
   drawer(`<h2>Nhập hóa đơn từ email</h2>
@@ -1176,9 +1209,11 @@ function manualInvoiceDrawer(item, onDone) {
         <label class="field">Số hóa đơn<input class="inp" id="mi-number" value="${esc(f.number)}" placeholder="FV/123/2026"></label>
         <label class="field">Ngày hóa đơn<input class="inp" type="date" id="mi-date" value="${f.date}"></label>
         <label class="field">Tổng brutto (để đối chiếu)<input class="inp" type="number" step="0.01" inputmode="decimal" id="mi-gross" value="${f.gross}"></label>
-        <label class="field">Cách ghi<select id="mi-mode"><option value="receive" ${f.mode === 'receive' ? 'selected' : ''}>Ghi nhập kho + giá</option><option value="price" ${f.mode === 'price' ? 'selected' : ''}>Chỉ cập nhật giá (hàng đã nhập)</option></select></label>
+        <label class="field">Cách ghi<select id="mi-mode"><option value="receive" ${f.mode === 'receive' ? 'selected' : ''}>Ghi nhập kho + giá</option><option value="price" ${f.mode === 'price' ? 'selected' : ''}>Chỉ cập nhật giá (hàng đã nhập)</option>${canCost() ? `<option value="expense" ${f.mode === 'expense' ? 'selected' : ''}>Chi phí hoạt động (điện, thuê nhà, phí app…)</option>` : ''}</select></label>
         ${f.mode === 'receive' ? `<label class="field">Nơi nhận<select id="mi-loc">${locOptions(f.locationId)}</select></label>` : ''}
+        ${f.mode === 'expense' ? `<label class="field">Khoản chi<select id="mi-cat">${costCatOptions(f.expCat)}</select></label><label class="field">Cho quán<select id="mi-eloc">${costLocOptions(f.expLoc)}</select></label><label class="field">Số tiền chưa VAT (netto)<input class="inp" type="number" step="0.01" inputmode="decimal" id="mi-net" value="${f.net}"></label>` : ''}
       </div>
+      ${f.mode === 'expense' ? '' : `
       <div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>Nguyên liệu</th><th class="num">Số lượng</th><th class="num">Giá netto / đơn vị</th><th class="num">Thành tiền</th><th></th></tr></thead><tbody>
       ${rows.map((r, j) => { const i = r.ingredientId ? S.ing(r.ingredientId) : null; return `<tr>
         <td><select class="inp" data-mr="${j}:ingredientId" style="max-width:240px"><option value="">— chọn —</option>${ingOptions(r.ingredientId)}</select></td>
@@ -1188,23 +1223,26 @@ function manualInvoiceDrawer(item, onDone) {
         <td>${rows.length > 1 ? `<button class="btn small ghost" data-mrm="${j}">✕</button>` : ''}</td></tr>`; }).join('')}
       </tbody></table></div>
       <div class="row" style="margin-top:10px;justify-content:space-between"><button class="btn small" id="mi-add">+ Thêm dòng</button><span class="small">Tổng netto các dòng: <b>${money(sum)}</b>${+f.gross ? ` · brutto trên hóa đơn ${money(+f.gross)}` : ''}</span></div>
-      <p class="small" style="margin:10px 0 0">Số lượng và giá tính theo đơn vị của nguyên liệu trong app (kg, l, cái…). Hàng không dùng cho bếp thì bỏ qua, không cần gõ.</p>
+      <p class="small" style="margin:10px 0 0">Số lượng và giá tính theo đơn vị của nguyên liệu trong app (kg, l, cái…). Hàng không dùng cho bếp thì bỏ qua, không cần gõ.</p>`}
       <div class="row end" style="margin-top:14px"><button class="btn primary" id="mi-save">Lưu hóa đơn</button></div>`;
       const b = el.querySelector('#mi-body');
       const bind = (id, k, redraw) => { const n = b.querySelector(id); if (n) n[redraw ? 'onchange' : 'oninput'] = () => { f[k] = n.value; if (redraw) draw(); }; };
       bind('#mi-number', 'number'); bind('#mi-date', 'date'); bind('#mi-nip', 'nip'); bind('#mi-gross', 'gross', true); bind('#mi-mode', 'mode', true); bind('#mi-loc', 'locationId', true);
-      b.querySelector('#mi-sup').onchange = (e) => { f.supplierId = e.target.value; f.nip = S.supplier(f.supplierId).nip || f.nip; draw(); };
+      bind('#mi-cat', 'expCat', true); bind('#mi-eloc', 'expLoc', true); bind('#mi-net', 'net');
+      b.querySelector('#mi-sup').onchange = (e) => { f.supplierId = e.target.value; const sp = S.supplier(f.supplierId); f.nip = sp.nip || f.nip; if (canCost() && sp.costCategory) { f.mode = 'expense'; f.expCat = sp.costCategory; } draw(); };
       b.querySelectorAll('[data-mr]').forEach((n) => (n.onchange = () => { const [j, k] = n.dataset.mr.split(':'); rows[j][k] = n.value; draw(); }));
       b.querySelectorAll('[data-mrm]').forEach((n) => (n.onclick = () => { rows.splice(+n.dataset.mrm, 1); draw(); }));
-      b.querySelector('#mi-add').onclick = () => { rows.push({ ingredientId: '', qty: '', price: '' }); draw(); };
+      b.querySelector('#mi-add')?.addEventListener('click', () => { rows.push({ ingredientId: '', qty: '', price: '' }); draw(); });
       b.querySelector('#mi-save').onclick = async (e) => {
-        const lines = rows.filter((r) => r.ingredientId && +r.qty > 0 && r.price !== '' && +r.price >= 0);
+        const isCost = f.mode === 'expense';
+        const lines = isCost ? [] : rows.filter((r) => r.ingredientId && +r.qty > 0 && r.price !== '' && +r.price >= 0);
         if (!f.number.trim()) return toast('Nhập số hóa đơn');
-        if (!lines.length) return toast('Cần ít nhất một dòng có nguyên liệu, số lượng và giá');
+        if (isCost && !(+f.net > 0)) return toast('Nhập số tiền chưa VAT');
+        if (!isCost && !lines.length) return toast('Cần ít nhất một dòng có nguyên liệu, số lượng và giá');
         const nip = f.nip.replace(/[\s-]/g, '');
         if (st().invoices.some((x) => x.number === f.number.trim() && (x.supplierId === f.supplierId || (nip && x.nip === nip))) && !confirm('Hóa đơn số này của nhà cung cấp này đã được nhập. Nhập lại sẽ ghi thêm hàng vào kho. Tiếp tục?')) return;
         const sup = S.supplier(f.supplierId);
-        const inv = { manual: true, source: 'gmail', filePath: item.path, nip, sellerName: sup.name, number: f.number.trim(), date: f.date, currency: 'PLN', gross: f.gross === '' ? null : +f.gross, supplierId: f.supplierId, mode: f.mode, locationId: f.locationId,
+        const inv = { manual: true, source: 'gmail', filePath: item.path, nip, sellerName: sup.name, number: f.number.trim(), date: f.date, currency: 'PLN', gross: f.gross === '' ? null : +f.gross, supplierId: f.supplierId, mode: f.mode, locationId: f.locationId, expCat: f.expCat, expLoc: f.expLoc, expAmount: isCost ? +f.net : undefined,
           lines: lines.map((r) => ({ name: S.ing(r.ingredientId).name, qty: +r.qty, unit: S.ing(r.ingredientId).unit, net: +r.price, map: { key: '', ingredientId: r.ingredientId, factor: 1 } })) };
         e.target.disabled = true;
         const msg = importInvoices([inv]);
@@ -1282,6 +1320,87 @@ views['nhan-qr'] = () => {
 };
 
 // ----- Settings -----
+// ---------- Lãi lỗ (profit & loss) ----------
+const prevMonth = (m) => { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; };
+const plMonth = () => sessionStorage.plMonth || (S.lastSalesDate() || S.todayISO()).slice(0, 7);
+views['lai-lo'] = () => {
+  if (!canCost()) return '<div class="card"><p>Chỉ quản trị viên xem được trang lãi lỗ.</p></div>';
+  const m = plMonth();
+  const inv = st().expenses.filter((e) => e.month === m && e.source !== 'manual').sort((a, b) => (a.date < b.date ? -1 : 1));
+  const cell = (loc, cat) => st().expenses.find((e) => e.id === `M-${m}-${loc}-${cat}`);
+  const fromInv = (loc, cat) => inv.filter((e) => e.locationId === loc && e.category === cat).reduce((a, e) => a + Number(e.amount), 0);
+  const locs = [...S.stores().map((l) => [l.id, l.name]), ['SHARED', 'Chung']];
+  return `${demoNotice()}<div class="page-head"><div><div class="eyebrow">Tài chính</div><h1>Lãi lỗ<span class="dot">.</span></h1><p class="sub">Doanh thu từ Dotykačka, nguyên liệu từ kho (kiểm kho đầu và cuối tháng), chi phí từ hóa đơn và số nhập tay. Tất cả chưa VAT.</p></div>
+    <div class="row"><label class="field">Tháng<input type="month" id="pl-month" value="${m}"></label><button class="btn" data-act="export-pl">Xuất CSV</button></div></div>
+  <div class="card" id="pl-table"></div>
+  <div class="card"><div class="card-head"><div><h2>Chi phí tháng ${m.slice(5)}/${m.slice(0, 4)}</h2><div class="small">Gõ số tiền chưa VAT. Hóa đơn ghi là chi phí được cộng tự động (dòng nhỏ dưới ô). Cột “Chung”: chi phí cả công ty (kho trung tâm, văn phòng, lương quản lý…), chia cho 3 quán theo doanh thu.</div></div>
+    <button class="btn" id="pl-copy">Chép số tháng ${prevMonth(m).slice(5)} sang</button></div>
+    <div class="table-wrap"><table><thead><tr><th>Khoản</th>${locs.map(([, n]) => `<th class="num">${esc(n)}</th>`).join('')}</tr></thead><tbody>
+    ${S.EXP_CATS.map(([k, n]) => `<tr><td>${esc(n)}</td>${locs.map(([id]) => { const v = cell(id, k)?.amount; const fi = fromInv(id, k); return `<td class="num"><input class="inp" type="number" step="0.01" inputmode="decimal" data-pl="${id}:${k}" value="${v ?? ''}" placeholder="0" style="width:110px;text-align:right">${fi ? `<div class="small">+ ${money(fi)} từ HĐ</div>` : ''}</td>`; }).join('')}</tr>`).join('')}
+    </tbody></table></div></div>
+  <div class="card"><h2>Chi phí từ hóa đơn trong tháng</h2>
+    ${inv.length ? `<div class="table-wrap"><table><thead><tr><th>Ngày</th><th>Hóa đơn</th><th>Nhà cung cấp</th><th>Khoản</th><th>Quán</th><th class="num">Chưa VAT</th><th></th></tr></thead><tbody>
+    ${inv.map((e) => `<tr><td>${fmtDate(e.date)}</td><td>${esc(e.ref || '')}</td><td>${esc(S.supplier(e.supplierId)?.name || e.note || '')}</td><td>${esc(S.expCat(e.category))}</td><td>${e.locationId === 'SHARED' ? 'Chung' : esc(S.loc(e.locationId)?.name || e.locationId)}</td><td class="num">${money(e.amount)}</td><td><button class="btn small ghost" data-pldel="${e.id}" title="Xóa khỏi lãi lỗ">✕</button></td></tr>`).join('')}</tbody></table></div>`
+    : '<p class="small">Chưa có. Khi duyệt hóa đơn KSeF hoặc email (điện, thuê nhà, phí Wolt…), chọn “Cách ghi: Chi phí hoạt động”. App nhớ khoản chi theo nhà cung cấp.</p>'}</div>`;
+};
+function pnlTable(m) {
+  const p = S.pnl(m);
+  const cols = p.cols, n = cols.length;
+  const tot = (f) => cols.reduce((a, c) => a + f(c), 0);
+  const anyDisc = cols.some((c) => c.hasDisc);
+  const cats = S.EXP_CATS.filter(([k]) => cols.some((c) => c.costs[k]));
+  const pct = (v, base) => (base ? `<div class="small">${nf(Math.round((v / base) * 1000) / 10 + 0, 1)}%</div>` : '');
+  const row0 = (label, f0, o = {}) => { const f = (c) => f0(c) + 0; return row(label, f, o); }; // +0 turns -0 into 0
+  const row = (label, f, o = {}) => `<tr class="${o.strong ? 'strong' : ''}"${o.strong ? ' style="border-top:2px solid var(--line)"' : ''}><td style="min-width:200px">${label}</td>${cols.map((c) => `<td class="num">${money(f(c))}${o.pct ? pct(f(c), c.net) : ''}${o.extra ? o.extra(c) : ''}</td>`).join('')}<td class="num">${money(tot(f))}${o.pct ? pct(tot(f), p.netAll) : ''}</td></tr>`;
+  const foodTag = (c) => { const f = c.food; return `<div class="small">${f.method === 'stock' ? `<span class="pill ok">kiểm kho ${fmtDate(f.open)} → ${fmtDate(f.close)}</span>` : f.method === 'purchases' ? '<span class="pill warn">tạm tính theo hàng nhập</span>' : '<span class="pill check">chưa có số</span>'}${f.noPrice ? ` · ${f.noPrice} món thiếu giá` : ''}</div>`; };
+  const incomplete = cols.some((c) => c.food.method !== 'stock') || !cols.some((c) => c.costTotal) ;
+  const sharedList = S.EXP_CATS.filter(([k]) => p.shared[k]).map(([k, nm]) => `${esc(nm)} ${money(p.shared[k])}`).concat(p.khoLoss ? [`hao hụt kho trung tâm ${money(p.khoLoss)}`] : []);
+  const rc = (c) => (c.recipe.portions ? `${money(c.recipe.value)}<div class="small">${nf((c.recipe.covered / c.recipe.portions) * 100, 0)}% phần bán có công thức</div>` : '—');
+  return `<div class="card-head"><div><h2>Kết quả tháng ${m.slice(5)}/${m.slice(0, 4)}</h2><div class="small">% tính trên doanh thu thuần.${incomplete ? ' <b>Chưa đủ số liệu</b>: xem ghi chú bên dưới.' : ''}</div></div></div>
+  <div class="table-wrap"><table><thead><tr><th></th>${cols.map((c) => `<th class="num" style="color:${COLORS[c.id] || 'inherit'}">${esc(S.loc(c.id).name)}</th>`).join('')}<th class="num">Tổng</th></tr></thead><tbody>
+  ${anyDisc ? row0('Doanh thu trước giảm giá', (c) => c.net + c.disc) + row0('− Giảm giá (Rabat)', (c) => -c.disc, { pct: true }) : ''}
+  ${row0('Doanh thu thuần', (c) => c.net, { strong: true })}
+  ${row0('− Nguyên liệu &amp; đồ uống', (c) => -c.food.value, { pct: true, extra: foodTag })}
+  ${row0('Lãi gộp', (c) => c.gp, { strong: true, pct: true })}
+  ${cats.map(([k, nm]) => row0('− ' + esc(nm), (c) => -c.costs[k], { pct: true })).join('')}
+  ${p.sharedTotal ? row0('− Chi phí chung (chia theo doanh thu)', (c) => -c.sharedPart, { pct: true }) : ''}
+  ${row0('Lợi nhuận hoạt động', (c) => c.op, { strong: true, pct: true })}
+  <tr><td class="small">Để so sánh: nguyên liệu theo công thức</td>${cols.map((c) => `<td class="num small">${rc(c)}</td>`).join('')}<td></td></tr>
+  </tbody></table></div>
+  <div class="small" style="margin-top:12px;line-height:1.6">
+    ${sharedList.length ? `<div>Chi phí chung ${money(p.sharedTotal)}: ${sharedList.join(' · ')}.</div>` : ''}
+    ${p.kho && p.kho.method !== 'stock' && p.kho.purchases > 0 ? `<div>Kho trung tâm: hàng nhập ${money(p.kho.purchases)} chỉ tính vào chi phí khi chuyển cho quán. Kiểm kho trung tâm đầu và cuối tháng để thấy hao hụt.</div>` : ''}
+    ${cols.some((c) => c.food.method !== 'stock') ? '<div><b>Nguyên liệu:</b> chính xác nhất khi mỗi quán kiểm kho ngày cuối tháng (hoặc ngày 1 tháng sau). Thiếu lần kiểm thì app tạm tính bằng hàng nhập và chuyển đến trong tháng.</div>' : ''}
+    ${!cols.some((c) => c.costTotal) && !p.sharedTotal ? '<div><b>Chi phí:</b> chưa nhập lương, thuê nhà… cho tháng này (bảng bên dưới).</div>' : ''}
+  </div>`;
+}
+function mountPnl(v) {
+  const m = plMonth();
+  const draw = () => { v.querySelector('#pl-table').innerHTML = pnlTable(m); };
+  draw();
+  v.querySelector('#pl-month').onchange = (e) => { if (e.target.value) { sessionStorage.plMonth = e.target.value; render(); } };
+  v.querySelectorAll('[data-pl]').forEach((n) => (n.onchange = () => {
+    const [loc, cat] = n.dataset.pl.split(':'); const id = `M-${m}-${loc}-${cat}`;
+    st().expenses = st().expenses.filter((e) => e.id !== id);
+    if (n.value !== '' && +n.value) st().expenses.push({ id, month: m, date: null, locationId: loc, category: cat, amount: S.round(+n.value, 2), source: 'manual', ref: null, supplierId: null, note: null });
+    S.persist(); draw();
+  }));
+  v.querySelector('#pl-copy').onclick = () => {
+    const pm = prevMonth(m); let k = 0;
+    for (const e of st().expenses.filter((x) => x.month === pm && x.source === 'manual')) {
+      const id = `M-${m}-${e.locationId}-${e.category}`;
+      if (st().expenses.some((x) => x.id === id)) continue;
+      st().expenses.push({ ...e, id, month: m }); k++;
+    }
+    if (!k) return toast(`Tháng ${pm.slice(5)} không có số nhập tay nào để chép (hoặc ô đã có số)`);
+    S.save(); toast(`Đã chép ${k} khoản. Sửa lại số nào thay đổi.`);
+  };
+  v.querySelectorAll('[data-pldel]').forEach((b) => (b.onclick = () => {
+    if (!confirm('Bỏ khoản chi này khỏi lãi lỗ? Hóa đơn vẫn còn trong danh sách hóa đơn.')) return;
+    st().expenses = st().expenses.filter((e) => e.id !== b.dataset.pldel); S.save();
+  }));
+}
+
 views['cai-dat'] = () => `<div class="page-head"><div><div class="eyebrow">Dữ liệu</div><h1>Dữ liệu &amp; cài đặt<span class="dot">.</span></h1><p class="sub">${S.mode === 'cloud' ? 'Dữ liệu lưu trên Supabase, mọi người dùng chung. Mỗi thay đổi được ghi lại người sửa và thời gian.' : 'Bản dùng thử: dữ liệu mẫu chỉ nằm trong trình duyệt này.'}</p></div></div>
   <div class="grid g2">
     ${S.mode === 'cloud' ? `<div class="card"><h2>Nhân viên</h2><p class="small">Người trong danh sách mới đăng nhập và xem được dữ liệu.${S.me?.role === 'admin' ? '' : ' Chỉ quản trị viên thêm hoặc khóa được.'}</p><div id="members" style="margin-top:10px"><div class="small">Đang tải…</div></div></div>` : ''}
@@ -1318,6 +1437,7 @@ function bindView(name, sub) {
   if (v.querySelector('#gmail-inbox')) mountInbox(v.querySelector('#gmail-inbox'));
   v.querySelectorAll('[data-gfile]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); openInvoiceFile(a.dataset.gfile); }));
   if (v.querySelector('#members')) mountMembers(v.querySelector('#members'));
+  if (v.querySelector('#pl-table')) mountPnl(v);
   const on = (sel, ev, fn) => v.querySelector(sel)?.addEventListener(ev, fn);
   on('#s-from', 'change', (e) => { sessionStorage.salesFrom = e.target.value; render(); });
   on('#s-to', 'change', (e) => { sessionStorage.salesTo = e.target.value; render(); });
@@ -1452,10 +1572,17 @@ document.addEventListener('click', (e) => {
     sessionStorage.reconId = (existing || st().counts[st().counts.length - 1]).id;
     S.save(); location.hash = '#/kho/doi-chieu'; toast('Đã lưu kiểm kho');
   }
+  if (act === 'export-pl') {
+    const m = plMonth(), p = S.pnl(m);
+    const line = (label, f) => [label, ...p.cols.map((c) => S.round(f(c), 2)), S.round(p.cols.reduce((a, c) => a + f(c), 0), 2)];
+    const rows = [['Khoản', ...p.cols.map((c) => S.loc(c.id).name), 'Tổng'], line('Doanh thu trước giảm giá', (c) => c.net + c.disc), line('Giảm giá', (c) => -c.disc), line('Doanh thu thuần', (c) => c.net), line('Nguyên liệu & đồ uống', (c) => -c.food.value), line('Lãi gộp', (c) => c.gp),
+      ...S.EXP_CATS.map(([k, n]) => line(n, (c) => -c.costs[k])), line('Chi phí chung (chia theo doanh thu)', (c) => -c.sharedPart), line('Lợi nhuận hoạt động', (c) => c.op)];
+    download(`lai-lo-${m}.csv`, toCSV(rows));
+  }
   if (act === 'export-sales') {
     const from = $('#s-from').value, to = $('#s-to').value;
-    const rows = S.salesIn(L, from, to).map((s) => [s.date, s.locationId, S.loc(s.locationId)?.name, S.dish(s.dishId)?.name, s.qty, s.revenueNet, s.revenueGross ?? '']);
-    download(`doanh-so-${from}-${to}.csv`, toCSV([['Ngày', 'Mã cửa hàng', 'Cửa hàng', 'Món', 'Số lượng', 'Doanh thu chưa VAT', 'Doanh thu có VAT'], ...rows]));
+    const rows = S.salesIn(L, from, to).map((s) => [s.date, s.locationId, S.loc(s.locationId)?.name, S.dish(s.dishId)?.name, s.qty, s.revenueNet, s.revenueGross ?? '', s.discountNet ?? '']);
+    download(`doanh-so-${from}-${to}.csv`, toCSV([['Ngày', 'Mã cửa hàng', 'Cửa hàng', 'Món', 'Số lượng', 'Doanh thu chưa VAT', 'Doanh thu có VAT', 'Giảm giá chưa VAT'], ...rows]));
   }
   if (act === 'export-receipts') {
     const rows = st().receipts.filter((r) => L === 'ALL' || r.locationId === L).map((r) => [r.date, r.locationId, S.supplier(r.supplierId)?.name, S.ing(r.ingredientId)?.name, S.ing(r.ingredientId)?.unit, r.qty, r.unitPrice, r.qty * (r.unitPrice || 0), r.invoice]);

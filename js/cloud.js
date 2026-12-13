@@ -100,13 +100,13 @@ const RENAME = { group: 'grp', from: 'from_loc', to: 'to_loc', by: 'by_name' };
 const col = (f) => RENAME[f] || f.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
 export const COLLECTIONS = {
   locations: { table: 'locations', key: ['id'], fields: ['id', 'name', 'type', 'address'] },
-  suppliers: { table: 'suppliers', key: ['id'], fields: ['id', 'name', 'nip', 'group', 'contact', 'phone', 'email', 'note'] },
+  suppliers: { table: 'suppliers', key: ['id'], fields: ['id', 'name', 'nip', 'group', 'contact', 'phone', 'email', 'note', 'costCategory'] },
   ingredients: { table: 'ingredients', key: ['id'], fields: ['id', 'name', 'group', 'unit', 'freq', 'threshold', 'par', 'supplierId', 'active', 'note'] },
   supplierItems: { table: 'supplier_items', key: ['supplierId', 'ingredientId'], fields: ['supplierId', 'ingredientId', 'buyUnit', 'factor', 'price', 'note'] },
   dishes: { table: 'dishes', key: ['id'], fields: ['id', 'name', 'groups', 'posCode', 'stores', 'active', 'priority', 'aliases'] },
   recipes: { table: 'recipes', key: ['dishId'], fields: ['dishId', 'lines'], dict: true },
   barcodes: { table: 'barcodes', key: ['code'], fields: ['code', 'ingredientId', 'factor', 'label', 'variableWeight'] },
-  sales: { table: 'sales', key: ['id'], fields: ['id', 'date', 'locationId', 'dishId', 'qty', 'revenueNet', 'revenueGross', 'demo'], order: 'date' },
+  sales: { table: 'sales', key: ['id'], fields: ['id', 'date', 'locationId', 'dishId', 'qty', 'revenueNet', 'revenueGross', 'discountNet', 'demo'], order: 'date' },
   receipts: { table: 'receipts', key: ['id'], fields: ['id', 'date', 'locationId', 'supplierId', 'ingredientId', 'qty', 'unitPrice', 'invoice', 'source', 'demo'], order: 'date' },
   transfers: { table: 'transfers', key: ['id'], fields: ['id', 'date', 'from', 'to', 'ingredientId', 'qty', 'by', 'receivedBy', 'demo'], order: 'date' },
   snapshots: { table: 'snapshots', key: ['id'], fields: ['id', 'date', 'locationId', 'ingredientId', 'qty', 'kind', 'demo'], order: 'date' },
@@ -114,6 +114,7 @@ export const COLLECTIONS = {
   orders: { table: 'orders', key: ['id'], fields: ['id', 'date', 'supplierId', 'locationId', 'status', 'lines', 'receivedDate'], order: 'date' },
   invoices: { table: 'invoices', key: ['id'], fields: ['id', 'ksefNumber', 'number', 'date', 'supplierId', 'nip', 'sellerName', 'gross', 'mode', 'lines', 'importedAt', 'source', 'filePath'], order: 'date' },
   invoiceMaps: { table: 'invoice_maps', key: ['nip', 'key'], fields: ['nip', 'key', 'ingredientId', 'factor'] },
+  expenses: { table: 'expenses', key: ['id'], fields: ['id', 'month', 'date', 'locationId', 'category', 'amount', 'note', 'source', 'ref', 'supplierId'], order: 'month' },
   ksefIgnored: { table: 'ksef_ignored', key: ['ksefNumber'], fields: ['ksefNumber'], strings: true },
 };
 const toRow = (c, o) => Object.fromEntries(c.fields.map((f) => {
