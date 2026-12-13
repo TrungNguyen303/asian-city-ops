@@ -219,7 +219,7 @@ const toISO = (s) => {
 };
 
 function importSalesDrawer() {
-  drawer(`<h2>Nhập doanh số Dotykačka</h2><p class="sub">Xuất báo cáo “bán theo sản phẩm” từ Dotykačka dạng CSV cho từng cửa hàng, rồi chọn file ở đây. Tên món phải giống tên trong danh mục.</p>
+  drawer(`<h2>Nhập doanh số Dotykačka</h2><p class="sub">Xuất báo cáo “bán theo sản phẩm” từ Dotykačka dạng CSV cho từng cửa hàng, rồi chọn file ở đây. Món chưa có trong danh mục sẽ được hỏi để ghép hoặc tạo mới.</p>
     <div class="form-grid" style="margin-top:16px">
       <label class="field">Cửa hàng<select id="imp-loc">${S.stores().map((s) => `<option value="${s.id}" ${s.id === curLoc() ? 'selected' : ''}>${s.id} · ${esc(s.name)}</option>`).join('')}</select></label>
       <label class="field">Ngày bán (nếu file không có cột ngày)<input type="date" id="imp-date" value="${S.todayISO()}"></label>
@@ -239,23 +239,53 @@ function importSalesDrawer() {
         <label class="field">Doanh thu chưa VAT<select id="c-net">${opts(guess(/netto|bez dph|net|chưa vat|bez vat/i))}</select></label>
         <label class="field">Ngày<select id="c-date">${opts(guess(/^data|datum|date|ngày|dzień/i))}</select></label>
       </div><div id="imp-prev" style="margin-top:14px"></div><div class="row end" style="margin-top:14px"><button class="btn" id="imp-check">Kiểm tra</button><button class="btn primary" id="imp-go" disabled>Nhập doanh số</button></div>`;
-      let parsed = [];
+      let parsed = [], decisions = new Map();
       const check = () => {
         const c = (id) => +el.querySelector(id).value;
         const [ni, qi, vi, di] = [c('#c-name'), c('#c-qty'), c('#c-net'), c('#c-date')];
         const locId = el.querySelector('#imp-loc').value, defDate = el.querySelector('#imp-date').value;
         if (ni < 0 || qi < 0) { el.querySelector('#imp-prev').innerHTML = '<span class="pill check">Cần chọn cột tên món và số lượng.</span>'; return; }
         parsed = rows.slice(1).map((r) => ({ name: r[ni], qty: toNum(r[qi]), net: vi >= 0 ? toNum(r[vi]) : 0, date: (di >= 0 && toISO(r[di])) || defDate })).filter((r) => r.name && r.qty);
-        const unmatched = [];
-        parsed.forEach((p) => { p.dish = S.matchDish(p.name, locId); if (!p.dish) unmatched.push(p.name); });
+        parsed.forEach((p) => { p.dish = S.matchDish(p.name, locId); });
+        // Names not in the menu (new dish, renamed dish, one-off special): link or create, remembered next time.
+        const unk = new Map();
+        parsed.filter((p) => !p.dish).forEach((p) => { const k = S.normName(p.name); const u = unk.get(k) || { name: p.name.trim(), qty: 0, net: 0, rows: 0 }; u.qty += p.qty; u.net += p.net; u.rows++; unk.set(k, u); });
+        decisions = new Map([...unk].map(([k, u]) => [k, decisions.get(k) || { ...u, act: 'new' }]));
         const ok = parsed.filter((p) => p.dish);
-        el.querySelector('#imp-prev').innerHTML = `<div class="notice"><div><b>${ok.length}</b> dòng khớp món · <b>${unmatched.length}</b> dòng không khớp (sẽ bỏ qua) · ${nf(ok.reduce((a, p) => a + p.qty, 0), 0)} phần</div></div>
-          ${unmatched.length ? `<div class="small" style="margin-top:8px">Không khớp: ${esc([...new Set(unmatched)].slice(0, 25).join(', '))}${unmatched.length > 25 ? '…' : ''}<br>Thêm các món này vào Thực đơn hoặc sửa tên trong Dotykačka cho giống danh mục.</div>` : ''}`;
-        el.querySelector('#imp-go').disabled = !ok.length;
+        const unkRows = [...decisions.values()].sort((x, y) => y.qty - x.qty);
+        el.querySelector('#imp-prev').innerHTML = `<div class="notice"><div><b>${ok.length}</b> dòng khớp món${unkRows.length ? ` · <b>${unkRows.length}</b> tên món chưa có trong danh mục (${nf(unkRows.reduce((a, u) => a + u.rows, 0), 0)} dòng, ${nf(unkRows.reduce((a, u) => a + u.qty, 0), 0)} phần)` : ''} · ${nf(parsed.reduce((a, p) => a + p.qty, 0), 0)} phần</div></div>
+          ${unkRows.length ? `<h3 style="margin-top:14px">Món chưa có trong danh mục</h3>
+          <p class="small" style="margin:4px 0 8px">Món mới, món đổi tên hoặc món làm riêng. Chọn món có sẵn nếu chỉ là tên khác (công thức và lịch sử giữ nguyên), hoặc tạo món mới (doanh số được tính ngay, công thức thêm sau). App nhớ lựa chọn cho lần nhập sau.</p>
+          <div class="table-wrap"><table><thead><tr><th>Tên trong Dotykačka</th><th class="num">SL</th><th>Xử lý</th></tr></thead><tbody>
+          ${unkRows.map((u) => { const k = S.normName(u.name); const sug = S.suggestDishes(u.name, locId); return `<tr><td class="strong">${esc(u.name)}</td><td class="num">${nf(u.qty, 0)}</td>
+            <td><select class="inp" data-unk="${esc(k)}" style="max-width:340px"><option value="new" ${u.act === 'new' ? 'selected' : ''}>+ Tạo món mới “${esc(u.name)}”</option><option value="skip" ${u.act === 'skip' ? 'selected' : ''}>— Bỏ qua lần này —</option>
+              ${sug.length ? `<optgroup label="Có thể là">${sug.map((d) => `<option value="d:${d.id}" ${u.act === 'd:' + d.id ? 'selected' : ''}>= ${esc(d.name)} (${esc(d.stores.join(', '))})</option>`).join('')}</optgroup>` : ''}
+              ${u.act.startsWith('d:') && !sug.some((d) => 'd:' + d.id === u.act) ? `<option value="${u.act}" selected>= ${esc(S.dish(u.act.slice(2))?.name)}</option>` : ''}
+              <option value="pick">Chọn món khác…</option></select>
+              ${u.act === 'pick' ? `<input class="inp" list="imp-dishes" data-unkpick="${esc(k)}" placeholder="Gõ tên món trong danh mục" style="max-width:340px;margin-top:6px">` : ''}</td></tr>`; }).join('')}
+          </tbody></table></div>
+          <datalist id="imp-dishes">${st().dishes.map((d) => `<option value="${esc(d.name)} · ${d.id}">`).join('')}</datalist>` : ''}`;
+        el.querySelectorAll('[data-unk]').forEach((n) => (n.onchange = () => { decisions.get(n.dataset.unk).act = n.value; check(); }));
+        el.querySelectorAll('[data-unkpick]').forEach((n) => (n.onchange = () => { const id = n.value.split(' · ').pop(); if (S.dish(id)) { decisions.get(n.dataset.unkpick).act = 'd:' + id; check(); } else toast('Chọn một món trong danh sách gợi ý'); }));
+        el.querySelector('#imp-go').disabled = !parsed.length;
       };
       el.querySelector('#imp-check').onclick = check; check();
       el.querySelector('#imp-go').onclick = () => {
         const locId = el.querySelector('#imp-loc').value;
+        if ([...decisions.values()].some((u) => u.act === 'pick')) return toast('Còn món “Chọn món khác…” chưa chọn');
+        let made = 0, linked = 0;
+        for (const [k, u] of decisions) {
+          if (u.act === 'new') {
+            st().dishes.push({ id: S.nextDishId(), name: u.name, groups: { [locId]: 'Mới từ Dotykačka' }, posCode: '', stores: [locId], priority: 'Trung bình', active: true, aliases: [] });
+            made++;
+          } else if (u.act.startsWith('d:')) {
+            const d = S.dish(u.act.slice(2));
+            d.aliases = [...new Set([...(d.aliases || []), k])];
+            if (!d.stores.includes(locId)) { d.stores.push(locId); d.groups[locId] ||= Object.values(d.groups)[0] || 'Mới từ Dotykačka'; }
+            linked++;
+          }
+        }
+        parsed.forEach((p) => { p.dish ||= S.matchDish(p.name, locId); });
         const ok = parsed.filter((p) => p.dish);
         const dates = new Set(ok.map((p) => p.date));
         // replacing a day's import for a store avoids double counting when the same export is loaded twice
@@ -263,7 +293,7 @@ function importSalesDrawer() {
         const agg = new Map();
         for (const p of ok) { const k = p.date + '|' + p.dish.id; const x = agg.get(k) || { date: p.date, locationId: locId, dishId: p.dish.id, qty: 0, revenueNet: 0 }; x.qty += p.qty; x.revenueNet += p.net; agg.set(k, x); }
         st().sales.push(...agg.values());
-        S.save(); close(); toast(`Đã nhập ${agg.size} dòng doanh số cho ${locId}`);
+        S.save(); close(); toast(`Đã nhập ${agg.size} dòng doanh số cho ${locId}` + (made ? ` · ${made} món mới` : '') + (linked ? ` · ${linked} tên đã ghép` : ''));
       };
     });
   });

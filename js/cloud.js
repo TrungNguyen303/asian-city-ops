@@ -103,7 +103,7 @@ export const COLLECTIONS = {
   suppliers: { table: 'suppliers', key: ['id'], fields: ['id', 'name', 'nip', 'group', 'contact', 'phone', 'email', 'note'] },
   ingredients: { table: 'ingredients', key: ['id'], fields: ['id', 'name', 'group', 'unit', 'freq', 'threshold', 'par', 'supplierId', 'active', 'note'] },
   supplierItems: { table: 'supplier_items', key: ['supplierId', 'ingredientId'], fields: ['supplierId', 'ingredientId', 'buyUnit', 'factor', 'price', 'note'] },
-  dishes: { table: 'dishes', key: ['id'], fields: ['id', 'name', 'groups', 'posCode', 'stores', 'active', 'priority'] },
+  dishes: { table: 'dishes', key: ['id'], fields: ['id', 'name', 'groups', 'posCode', 'stores', 'active', 'priority', 'aliases'] },
   recipes: { table: 'recipes', key: ['dishId'], fields: ['dishId', 'lines'], dict: true },
   barcodes: { table: 'barcodes', key: ['code'], fields: ['code', 'ingredientId', 'factor', 'label', 'variableWeight'] },
   sales: { table: 'sales', key: ['id'], fields: ['id', 'date', 'locationId', 'dishId', 'qty', 'revenueNet', 'demo'], order: 'date' },
@@ -120,6 +120,7 @@ const toRow = (c, o) => Object.fromEntries(c.fields.map((f) => {
   let v = o[f] ?? null;
   if (v === '' && /date|Id$|^id$/.test(f) && f !== 'id') v = null;
   if (f === 'demo') v = !!v;
+  if (f === 'aliases') v = v || [];
   return [col(f), v];
 }));
 const fromRow = (c, r) => {

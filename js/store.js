@@ -43,6 +43,7 @@ function migrate(s) {
   s.invoices ||= []; // imported KSeF invoices: {id, number, date, supplierId, nip, sellerName, net, gross, mode, lines}
   s.invoiceMaps ||= []; // remembered invoice line -> ingredient: {nip, key, ingredientId|null (ignored), factor}
   s.ksefIgnored ||= []; // KSeF numbers the user chose to skip (not kitchen purchases)
+  (s.dishes || []).forEach((d) => { d.aliases ||= []; }); // other names the dish is sold under in Dotykačka (normalised)
   return s;
 }
 
@@ -223,11 +224,27 @@ export function lastSalesDate() {
 }
 
 // match a POS product name to a dish (exact, then case/space-insensitive)
-const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const norm = (s) => String(s || '').toLowerCase().replace(/ł/g, 'l').replace(/đ/g, 'd').replace(/ø/g, 'o').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+export const normName = norm;
+// A sold name matches a dish by its own name or by a name linked to it earlier (aliases). This store first.
 export function matchDish(name, locId) {
   const n = norm(name);
-  const cands = state.dishes.filter((d) => norm(d.name) === n);
+  const cands = state.dishes.filter((d) => norm(d.name) === n || (d.aliases || []).includes(n));
   return cands.find((d) => d.stores.includes(locId)) || cands[0] || null;
+}
+// Likely dishes for an unknown sold name: share of its words found in the dish name, this store first.
+export function suggestDishes(name, locId, max = 4) {
+  const words = norm(name).split(' ').filter((w) => w.length > 1);
+  if (!words.length) return [];
+  return state.dishes.filter((d) => d.active !== false).map((d) => {
+    const dw = new Set(norm(d.name).split(' '));
+    const score = words.filter((w) => dw.has(w)).length / words.length + (d.stores.includes(locId) ? 0.01 : 0);
+    return { d, score };
+  }).filter((x) => x.score >= 0.5).sort((a, b) => b.score - a.score).slice(0, max).map((x) => x.d);
+}
+export function nextDishId() {
+  const n = Math.max(0, ...state.dishes.map((d) => +String(d.id).replace(/\D/g, '') || 0)) + 1;
+  return 'MON' + String(n).padStart(4, '0');
 }
 
 // ---------- start ----------
