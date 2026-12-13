@@ -72,8 +72,8 @@ function checkItems() {
 function soldByDish(locId, from, to) {
   const m = new Map();
   for (const s of S.salesIn(locId, from, to)) {
-    const x = m.get(s.dishId) || { qty: 0, rev: 0 };
-    x.qty += s.qty; x.rev += s.revenueNet || 0; m.set(s.dishId, x);
+    const x = m.get(s.dishId) || { qty: 0, rev: 0, gross: null };
+    x.qty += s.qty; x.rev += s.revenueNet || 0; if (s.revenueGross != null) x.gross = (x.gross || 0) + s.revenueGross; m.set(s.dishId, x);
   }
   return m;
 }
@@ -183,15 +183,19 @@ views['ban-hang'] = () => {
   const sold = soldByDish(L, from, to);
   const rows = [...sold.entries()].sort((a, b) => b[1].rev - a[1].rev);
   const total = rows.reduce((a, [, x]) => a + x.rev, 0);
-  const perStore = S.stores().map((s) => ({ s, rev: S.salesIn(s.id, from, to).reduce((a, x) => a + (x.revenueNet || 0), 0), qty: S.salesIn(s.id, from, to).reduce((a, x) => a + x.qty, 0) }));
+  // Gross (with VAT) is only known for rows imported with that column; show how much of the period it covers.
+  const grossOf = (list) => { const w = list.filter((x) => x.revenueGross != null); return { sum: w.reduce((a, x) => a + x.revenueGross, 0), full: w.length === list.length, any: w.length > 0 }; };
+  const all = S.salesIn(L, from, to), totalG = grossOf(all);
+  const perStore = S.stores().map((s) => { const l = S.salesIn(s.id, from, to); return { s, rev: l.reduce((a, x) => a + (x.revenueNet || 0), 0), g: grossOf(l), qty: l.reduce((a, x) => a + x.qty, 0) }; });
+  const gTxt = (g) => (g.any ? `${money(g.sum)} có VAT${g.full ? '' : ' (thiếu một số ngày)'}` : 'chưa có số có VAT');
   return `${demoNotice()}
   <div class="page-head"><div><div class="eyebrow">Bán hàng · ${esc(locName(L))}</div><h1>Doanh số<span class="dot">.</span></h1><p class="sub">Dữ liệu xuất từ Dotykačka, ghép với danh mục món để tính lượng nguyên liệu đã dùng.</p></div>
     <div class="row">${S.mode === 'cloud' && S.me?.role === 'admin' ? '<button class="btn" data-act="pos-setup">Kết nối Dotykačka (webhook)</button>' : ''}<button class="btn primary" data-act="import-sales">Nhập file Dotykačka (CSV)</button></div></div>
-  <div class="grid g3">${perStore.map((p) => `<div class="card kpi"><div class="label">${esc(p.s.name)}</div><div class="value" style="color:${COLORS[p.s.id]}">${money(p.rev)}</div><div class="meta">${nf(p.qty, 0)} phần · ${fmtDate(from)} – ${fmtDate(to)}</div></div>`).join('')}</div>
-  <div class="card"><div class="card-head"><div><h2>Theo món</h2><div class="small">${rows.length} món · tổng ${money(total)}</div></div>
+  <div class="grid g3">${perStore.map((p) => `<div class="card kpi"><div class="label">${esc(p.s.name)}</div><div class="value" style="color:${COLORS[p.s.id]}">${money(p.rev)}</div><div class="meta">chưa VAT · ${gTxt(p.g)}</div><div class="meta">${nf(p.qty, 0)} phần · ${fmtDate(from)} – ${fmtDate(to)}</div></div>`).join('')}</div>
+  <div class="card"><div class="card-head"><div><h2>Theo món</h2><div class="small">${rows.length} món · tổng ${money(total)} chưa VAT${totalG.any ? ` · ${money(totalG.sum)} có VAT${totalG.full ? '' : ' (thiếu một số ngày)'}` : ''}</div></div>
     <div class="row"><label class="field">Từ ngày<input type="date" id="s-from" value="${from}"></label><label class="field">Đến ngày<input type="date" id="s-to" value="${to}"></label><button class="btn" data-act="export-sales">Xuất CSV</button></div></div>
-    <div class="table-wrap"><table><thead><tr><th>Món</th><th>Nhóm</th><th class="num">Số lượng</th><th class="num">Doanh thu chưa VAT</th><th class="num">Giá vốn / phần</th><th class="num">% giá vốn</th><th>Công thức</th></tr></thead><tbody>
-    ${rows.map(([id, x]) => { const d = S.dish(id); const pc = S.portionCost(id); const avg = x.rev / x.qty; return `<tr class="clickable" data-dish="${id}"><td class="strong">${esc(d?.name)}</td><td class="small">${esc(d ? S.dishGroup(d, L === 'ALL' ? null : L) : '')}</td><td class="num">${nf(x.qty, 0)}</td><td class="num">${money(x.rev)}</td><td class="num">${pc == null ? '—' : nf(pc) + ' zł'}</td><td class="num">${pc == null ? '—' : `<span class="pill ${pc / avg > 0.35 ? 'check' : 'ok'}">${nf((pc / avg) * 100, 0)}%</span>`}</td><td>${st().recipes[id] ? '<span class="pill ok">Có</span>' : '<span class="pill warn">Chưa có</span>'}</td></tr>`; }).join('') || '<tr><td colspan="7" class="empty">Không có doanh số trong khoảng này.</td></tr>'}
+    <div class="table-wrap"><table><thead><tr><th>Món</th><th>Nhóm</th><th class="num">Số lượng</th><th class="num">Doanh thu chưa VAT</th><th class="num">Doanh thu có VAT</th><th class="num">Giá vốn / phần</th><th class="num">% giá vốn</th><th>Công thức</th></tr></thead><tbody>
+    ${rows.map(([id, x]) => { const d = S.dish(id); const pc = S.portionCost(id); const avg = x.rev / x.qty; return `<tr class="clickable" data-dish="${id}"><td class="strong">${esc(d?.name)}</td><td class="small">${esc(d ? S.dishGroup(d, L === 'ALL' ? null : L) : '')}</td><td class="num">${nf(x.qty, 0)}</td><td class="num">${money(x.rev)}</td><td class="num">${x.gross == null ? '—' : money(x.gross)}</td><td class="num">${pc == null ? '—' : nf(pc) + ' zł'}</td><td class="num">${pc == null ? '—' : `<span class="pill ${pc / avg > 0.35 ? 'check' : 'ok'}">${nf((pc / avg) * 100, 0)}%</span>`}</td><td>${st().recipes[id] ? '<span class="pill ok">Có</span>' : '<span class="pill warn">Chưa có</span>'}</td></tr>`; }).join('') || '<tr><td colspan="8" class="empty">Không có doanh số trong khoảng này.</td></tr>'}
     </tbody></table></div></div>`;
 };
 
@@ -237,15 +241,16 @@ function importSalesDrawer() {
         <label class="field">Tên món *<select id="c-name">${opts(guess(/nazwa|název|name|produkt|product|tên|položka/i))}</select></label>
         <label class="field">Số lượng *<select id="c-qty">${opts(guess(/ilo|množ|qty|quant|số lượng|szt|ks/i))}</select></label>
         <label class="field">Doanh thu chưa VAT<select id="c-net">${opts([/^(?!.*(średnia|srednia|cena|price|průměr)).*(warto|obr[oó]t|sprzeda|tr[zž]ba|revenue|sales).*(netto|bez dph|net\b)/i, /^(?!.*(średnia|srednia|cena|price|průměr)).*(netto|bez dph|chưa vat|bez vat)/i].map(guess).find((i) => i >= 0) ?? -1)}</select></label>
+        <label class="field">Doanh thu có VAT<select id="c-gross">${opts([/^(?!.*(średnia|srednia|cena|price|průměr)).*(warto|obr[oó]t|sprzeda|tr[zž]ba|revenue|sales).*(brutto|s dph|gross)/i, /^(?!.*(średnia|srednia|cena|price|průměr)).*(brutto|s dph|có vat)/i].map(guess).find((i) => i >= 0) ?? -1)}</select></label>
         <label class="field">Ngày<select id="c-date">${opts(guess(/^data|datum|date|ngày|dzień/i))}</select></label>
       </div><div id="imp-prev" style="margin-top:14px"></div><div class="row end" style="margin-top:14px"><button class="btn" id="imp-check">Kiểm tra</button><button class="btn primary" id="imp-go" disabled>Nhập doanh số</button></div>`;
       let parsed = [], decisions = new Map();
       const check = () => {
         const c = (id) => +el.querySelector(id).value;
-        const [ni, qi, vi, di] = [c('#c-name'), c('#c-qty'), c('#c-net'), c('#c-date')];
+        const [ni, qi, vi, di, gi] = [c('#c-name'), c('#c-qty'), c('#c-net'), c('#c-date'), c('#c-gross')];
         const locId = el.querySelector('#imp-loc').value, defDate = el.querySelector('#imp-date').value;
         if (ni < 0 || qi < 0) { el.querySelector('#imp-prev').innerHTML = '<span class="pill check">Cần chọn cột tên món và số lượng.</span>'; return; }
-        parsed = rows.slice(1).map((r) => ({ name: r[ni], qty: toNum(r[qi]), net: vi >= 0 ? toNum(r[vi]) : 0, date: (di >= 0 && toISO(r[di])) || defDate })).filter((r) => r.name && r.qty);
+        parsed = rows.slice(1).map((r) => ({ name: r[ni], qty: toNum(r[qi]), net: vi >= 0 ? toNum(r[vi]) : 0, gross: gi >= 0 ? toNum(r[gi]) : null, date: (di >= 0 && toISO(r[di])) || defDate })).filter((r) => r.name && r.qty);
         parsed.forEach((p) => { p.dish = S.matchDish(p.name, locId); });
         // Names not in the menu (new dish, renamed dish, one-off special): link or create, remembered next time.
         const unk = new Map();
@@ -291,7 +296,7 @@ function importSalesDrawer() {
         // replacing a day's import for a store avoids double counting when the same export is loaded twice
         st().sales = st().sales.filter((s) => !(s.locationId === locId && dates.has(s.date) && !s.demo));
         const agg = new Map();
-        for (const p of ok) { const k = p.date + '|' + p.dish.id; const x = agg.get(k) || { date: p.date, locationId: locId, dishId: p.dish.id, qty: 0, revenueNet: 0 }; x.qty += p.qty; x.revenueNet += p.net; agg.set(k, x); }
+        for (const p of ok) { const k = p.date + '|' + p.dish.id; const x = agg.get(k) || { date: p.date, locationId: locId, dishId: p.dish.id, qty: 0, revenueNet: 0, revenueGross: p.gross == null ? null : 0 }; x.qty += p.qty; x.revenueNet += p.net; if (p.gross != null) x.revenueGross = (x.revenueGross || 0) + p.gross; agg.set(k, x); }
         st().sales.push(...agg.values());
         S.save(); close(); toast(`Đã nhập ${agg.size} dòng doanh số cho ${locId}` + (made ? ` · ${made} món mới` : '') + (linked ? ` · ${linked} tên đã ghép` : ''));
       };
@@ -1449,8 +1454,8 @@ document.addEventListener('click', (e) => {
   }
   if (act === 'export-sales') {
     const from = $('#s-from').value, to = $('#s-to').value;
-    const rows = S.salesIn(L, from, to).map((s) => [s.date, s.locationId, S.loc(s.locationId)?.name, S.dish(s.dishId)?.name, s.qty, s.revenueNet]);
-    download(`doanh-so-${from}-${to}.csv`, toCSV([['Ngày', 'Mã cửa hàng', 'Cửa hàng', 'Món', 'Số lượng', 'Doanh thu chưa VAT'], ...rows]));
+    const rows = S.salesIn(L, from, to).map((s) => [s.date, s.locationId, S.loc(s.locationId)?.name, S.dish(s.dishId)?.name, s.qty, s.revenueNet, s.revenueGross ?? '']);
+    download(`doanh-so-${from}-${to}.csv`, toCSV([['Ngày', 'Mã cửa hàng', 'Cửa hàng', 'Món', 'Số lượng', 'Doanh thu chưa VAT', 'Doanh thu có VAT'], ...rows]));
   }
   if (act === 'export-receipts') {
     const rows = st().receipts.filter((r) => L === 'ALL' || r.locationId === L).map((r) => [r.date, r.locationId, S.supplier(r.supplierId)?.name, S.ing(r.ingredientId)?.name, S.ing(r.ingredientId)?.unit, r.qty, r.unitPrice, r.qty * (r.unitPrice || 0), r.invoice]);

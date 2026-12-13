@@ -106,7 +106,7 @@ export const COLLECTIONS = {
   dishes: { table: 'dishes', key: ['id'], fields: ['id', 'name', 'groups', 'posCode', 'stores', 'active', 'priority', 'aliases'] },
   recipes: { table: 'recipes', key: ['dishId'], fields: ['dishId', 'lines'], dict: true },
   barcodes: { table: 'barcodes', key: ['code'], fields: ['code', 'ingredientId', 'factor', 'label', 'variableWeight'] },
-  sales: { table: 'sales', key: ['id'], fields: ['id', 'date', 'locationId', 'dishId', 'qty', 'revenueNet', 'demo'], order: 'date' },
+  sales: { table: 'sales', key: ['id'], fields: ['id', 'date', 'locationId', 'dishId', 'qty', 'revenueNet', 'revenueGross', 'demo'], order: 'date' },
   receipts: { table: 'receipts', key: ['id'], fields: ['id', 'date', 'locationId', 'supplierId', 'ingredientId', 'qty', 'unitPrice', 'invoice', 'source', 'demo'], order: 'date' },
   transfers: { table: 'transfers', key: ['id'], fields: ['id', 'date', 'from', 'to', 'ingredientId', 'qty', 'by', 'receivedBy', 'demo'], order: 'date' },
   snapshots: { table: 'snapshots', key: ['id'], fields: ['id', 'date', 'locationId', 'ingredientId', 'qty', 'kind', 'demo'], order: 'date' },
