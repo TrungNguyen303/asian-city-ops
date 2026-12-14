@@ -1,5 +1,5 @@
-import * as S from './store.js?v=d03607ddca';
-import * as SC from './scanner.js?v=d03607ddca';
+import * as S from './store.js?v=0a4bbab4c9';
+import * as SC from './scanner.js?v=0a4bbab4c9';
 
 const st = () => S.state; // state can be replaced (reset/import), always read through st()
 
@@ -1378,7 +1378,7 @@ function dotyposDrawer() {
         <div class="form-grid" style="margin-top:8px"><label class="field">Từ ngày<input type="date" id="dp-from" value="${from0 <= end ? from0 : end}"></label><label class="field">Đến ngày<input type="date" id="dp-to" value="${end}" max="${S.todayISO()}"></label></div>
         <p class="small" style="margin:8px 0 0">Ngày tính theo giờ Warszawa, theo lúc đóng hóa đơn. Tải lại cùng ngày sẽ thay số cũ, không cộng hai lần. Hôm nay chưa xong thì nên tải từ ngày mai.</p>
         <div class="row" style="margin-top:12px;justify-content:space-between"><span id="dp-msg" class="small"></span><button class="btn primary" id="dp-go">Tải doanh số</button></div>
-        ${S.stores().some((l) => !l.posBranchId) ? `<p class="small" style="margin:10px 0 0;color:var(--accent)">Chưa có chi nhánh cho: ${S.stores().filter((l) => !l.posBranchId).map((l) => esc(l.name)).join(', ')}. Nếu quán đó là cloud khác, bấm “+ Kết nối thêm cloud” ở trên.</p>` : ''}
+        ${S.stores().some((l) => !l.posBranchId) ? `<p class="small" style="margin:10px 0 0;color:var(--accent)">Chưa có chi nhánh cho: ${S.stores().filter((l) => !l.posBranchId).map((l) => esc(l.name)).join(', ')}. Quán đó nhập bằng file CSV (nút “Nhập file Dotykačka (CSV)”), hoặc nếu cloud của quán có giấy phép KOMPLET thì bấm “+ Kết nối thêm cloud” ở trên.</p>` : ''}
         <div class="row" style="margin-top:18px;gap:14px"><a href="#" id="dp-creds" class="small">Đổi Client ID / Secret</a></div>`;
       S.save();
       body.querySelectorAll('[data-br]').forEach((sel) => (sel.onchange = () => {
