@@ -1298,7 +1298,7 @@ function dotyposDrawer() {
     const call = (b) => S.cloud.callFunction('pos', b);
     const fail = (e) => { body.insertAdjacentHTML('afterbegin', `<div class="notice" style="margin-bottom:10px"><span class="pill check">Lỗi</span> ${esc(e.message)}</div>`); };
     const credsForm = (st0) => {
-      body.innerHTML = `<p>${st0?.hasClient ? 'Nhập lại để thay Client ID / Secret (kết nối cũ sẽ phải duyệt lại).' : 'Bước 1: dán <b>Client ID</b> và <b>Client Secret</b> trong email Dotykačka gửi. Secret được cất trên máy chủ, sau đó không hiện lại.'}</p>
+      body.innerHTML = `<p>${st0?.hasClient ? 'Nhập lại để thay Client ID / Secret. <b>Mọi cloud đã kết nối sẽ phải duyệt lại.</b>' : 'Bước 1: dán <b>Client ID</b> và <b>Client Secret</b> trong email Dotykačka gửi. Secret được cất trên máy chủ, sau đó không hiện lại.'}</p>
         <div class="form-grid" style="margin-top:10px"><label class="field">Client ID<input class="inp" id="dp-id" autocomplete="off" value="${esc(st0?.clientId || '')}"></label>
         <label class="field">Client Secret<input class="inp" id="dp-secret" type="password" autocomplete="new-password"></label></div>
         <div class="row end" style="margin-top:12px">${st0?.hasClient ? '<button class="btn" id="dp-back">Thôi</button>' : ''}<button class="btn primary" id="dp-save">Lưu</button></div>`;
@@ -1324,8 +1324,8 @@ function dotyposDrawer() {
       const msg = body.querySelector('#dp-msg');
       const all = []; let items = 0, canceled = 0;
       try {
-        for (let d = from; d <= to; d = S.addDays(d, 7)) {
-          const end = S.addDays(d, 6) < to ? S.addDays(d, 6) : to;
+        for (let d = from; d <= to; d = S.addDays(d, 3)) {
+          const end = S.addDays(d, 2) < to ? S.addDays(d, 2) : to;
           msg.textContent = `Đang tải ${fmtDate(d)} – ${fmtDate(end)}…`;
           const r = await call({ action: 'api-sales', from: d, to: end });
           all.push(...r.rows); items += r.items; canceled += r.canceled;
@@ -1350,10 +1350,16 @@ function dotyposDrawer() {
       next();
     };
     const connected = async (st0) => {
-      body.innerHTML = `<p><span class="pill ok">Đã kết nối</span> cloud ${esc(st0.cloudId)}${st0.connectedAt ? ` · ${fmtDate(st0.connectedAt.slice(0, 10))}` : ''}${st0.connectedBy ? ` · ${esc(st0.connectedBy)}` : ''}</p><div id="dp-br" style="margin-top:10px">Đang tải danh sách chi nhánh…</div>`;
-      let branches;
-      try { branches = (await call({ action: 'api-branches' })).branches.filter((b) => !b.deleted); }
+      const cloudList = () => `<h3>Cloud Dotykačka đã kết nối</h3>
+        <div class="table-wrap" style="margin-top:8px"><table><tbody>${st0.clouds.map((c) => `<tr><td class="strong">${esc(c.name || 'Cloud ' + c.cloudId)} <span class="small mono">#${esc(c.cloudId)}</span></td><td class="small">${c.connectedAt ? fmtDate(c.connectedAt.slice(0, 10)) : ''}${c.connectedBy ? ' · ' + esc(c.connectedBy) : ''}</td><td class="num"><a href="#" class="small" data-dpoff="${esc(c.cloudId)}">Ngắt</a></td></tr>`).join('')}</tbody></table></div>
+        <div class="row" style="margin-top:8px;justify-content:space-between"><span class="small">Mỗi quán có cloud riêng thì kết nối từng cloud một (đăng nhập Dotykačka, chọn cloud của quán đó, cho phép).</span><button class="btn" id="dp-more">+ Kết nối thêm cloud</button></div>`;
+      body.innerHTML = `${cloudList()}<div id="dp-br" style="margin-top:16px">Đang tải danh sách chi nhánh…</div>`;
+      body.querySelector('#dp-more').onclick = connect;
+      body.querySelectorAll('[data-dpoff]').forEach((a) => (a.onclick = async (e) => { e.preventDefault(); if (!confirm('Ngắt kết nối cloud này? Muốn dùng lại phải duyệt lại trên trang Dotykačka.')) return; try { await call({ action: 'api-disconnect', cloudId: a.dataset.dpoff }); refresh(); } catch (err) { fail(err); } }));
+      let branches, brErrors = [];
+      try { const r = await call({ action: 'api-branches' }); branches = r.branches.filter((b) => !b.deleted); brErrors = r.errors || []; }
       catch (err) { body.querySelector('#dp-br').innerHTML = ''; fail(err); return; }
+      brErrors.forEach((m) => fail(new Error(m)));
       // a new connection: guess branch -> restaurant by name
       for (const b of branches) {
         if (st().locations.some((l) => l.posBranchId === b.id)) continue;
@@ -1366,13 +1372,14 @@ function dotyposDrawer() {
       const from0 = last && last < end ? S.addDays(last, 1) : S.addDays(end, -6);
       body.querySelector('#dp-br').innerHTML = `<h3>Chi nhánh trong Dotykačka</h3>
         <div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Chi nhánh</th><th>Là quán</th></tr></thead><tbody>
-        ${branches.map((b) => { const cur = st().locations.find((l) => l.posBranchId === b.id)?.id || ''; return `<tr><td class="strong">${esc(b.name)} <span class="small mono">#${esc(b.id)}</span></td><td><select class="inp" data-br="${esc(b.id)}"><option value="">— không dùng —</option>${S.stores().map((l) => `<option value="${l.id}" ${l.id === cur ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></td></tr>`; }).join('')}
+        ${branches.map((b) => { const cur = st().locations.find((l) => l.posBranchId === b.id)?.id || ''; return `<tr><td class="strong">${esc(b.name)} <span class="small mono">#${esc(b.id)}</span>${st0.clouds.length > 1 ? `<div class="small">${esc(b.cloudName || 'Cloud ' + b.cloudId)}</div>` : ''}</td><td><select class="inp" data-br="${esc(b.id)}"><option value="">— không dùng —</option>${S.stores().map((l) => `<option value="${l.id}" ${l.id === cur ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></td></tr>`; }).join('')}
         </tbody></table></div>
         <h3 style="margin-top:16px">Tải doanh số</h3>
         <div class="form-grid" style="margin-top:8px"><label class="field">Từ ngày<input type="date" id="dp-from" value="${from0 <= end ? from0 : end}"></label><label class="field">Đến ngày<input type="date" id="dp-to" value="${end}" max="${S.todayISO()}"></label></div>
         <p class="small" style="margin:8px 0 0">Ngày tính theo giờ Warszawa, theo lúc đóng hóa đơn. Tải lại cùng ngày sẽ thay số cũ, không cộng hai lần. Hôm nay chưa xong thì nên tải từ ngày mai.</p>
         <div class="row" style="margin-top:12px;justify-content:space-between"><span id="dp-msg" class="small"></span><button class="btn primary" id="dp-go">Tải doanh số</button></div>
-        <div class="row" style="margin-top:18px;gap:14px"><a href="#" id="dp-creds" class="small">Đổi Client ID / Secret</a><a href="#" id="dp-off" class="small">Ngắt kết nối</a></div>`;
+        ${S.stores().some((l) => !l.posBranchId) ? `<p class="small" style="margin:10px 0 0;color:var(--accent)">Chưa có chi nhánh cho: ${S.stores().filter((l) => !l.posBranchId).map((l) => esc(l.name)).join(', ')}. Nếu quán đó là cloud khác, bấm “+ Kết nối thêm cloud” ở trên.</p>` : ''}
+        <div class="row" style="margin-top:18px;gap:14px"><a href="#" id="dp-creds" class="small">Đổi Client ID / Secret</a></div>`;
       S.save();
       body.querySelectorAll('[data-br]').forEach((sel) => (sel.onchange = () => {
         st().locations.forEach((l) => { if (l.posBranchId === sel.dataset.br) l.posBranchId = null; });
@@ -1387,7 +1394,6 @@ function dotyposDrawer() {
         pull(from, to);
       };
       body.querySelector('#dp-creds').onclick = (e) => { e.preventDefault(); credsForm(st0); };
-      body.querySelector('#dp-off').onclick = async (e) => { e.preventDefault(); if (!confirm('Ngắt kết nối Dotykačka? Muốn dùng lại phải duyệt lại trên trang Dotykačka.')) return; try { await call({ action: 'api-disconnect' }); refresh(); } catch (err) { fail(err); } };
     };
     const refresh = async () => {
       let st0;
