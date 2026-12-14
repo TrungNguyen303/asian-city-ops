@@ -1,7 +1,7 @@
 // Camera scanner: barcodes (EAN/UPC/Code128), variable-weight scale labels and shelf QR codes.
 // Uses the browser's own BarcodeDetector where it exists (Chrome on Android), otherwise the bundled
 // ZXing library (needed on iPhone, whose Safari has no BarcodeDetector).
-import * as S from './store.js';
+import * as S from './store.js?v=d03607ddca';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nf = (n) => Number(n).toLocaleString('vi-VN', { maximumFractionDigits: 3 });

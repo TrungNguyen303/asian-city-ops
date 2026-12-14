@@ -1,5 +1,5 @@
-import * as S from './store.js';
-import * as SC from './scanner.js';
+import * as S from './store.js?v=d03607ddca';
+import * as SC from './scanner.js?v=d03607ddca';
 
 const st = () => S.state; // state can be replaced (reset/import), always read through st()
 
@@ -1562,6 +1562,22 @@ function render() {
   bindView(name, sub);
 }
 window.addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
+
+// Published builds: reload once when a newer version is online (browsers may keep old files for 10 minutes).
+async function checkVersion() {
+  if (!window.APP_VERSION) return; // local copy, not a published build
+  try {
+    const { v } = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json();
+    if (!v || v === window.APP_VERSION) return;
+    if (S.unsaved()) return; // never drop changes that are still being saved
+    const u = new URL(location.href);
+    if (u.searchParams.get('v') === v) return; // already tried this version: avoid a reload loop
+    u.searchParams.set('v', v);
+    location.replace(u.toString());
+  } catch { /* offline: keep the current version */ }
+}
+checkVersion();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); });
 S.onChange(render);
 
 $('#loc-select').addEventListener('change', (e) => { st().ui.location = e.target.value; sessionStorage.menuPage = 0; S.save(); });
