@@ -99,7 +99,7 @@ export async function fileUrl(path) {
 const RENAME = { group: 'grp', from: 'from_loc', to: 'to_loc', by: 'by_name' };
 const col = (f) => RENAME[f] || f.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
 export const COLLECTIONS = {
-  locations: { table: 'locations', key: ['id'], fields: ['id', 'name', 'type', 'address'] },
+  locations: { table: 'locations', key: ['id'], fields: ['id', 'name', 'type', 'address', 'posBranchId'] },
   suppliers: { table: 'suppliers', key: ['id'], fields: ['id', 'name', 'nip', 'group', 'contact', 'phone', 'email', 'note', 'costCategory'] },
   ingredients: { table: 'ingredients', key: ['id'], fields: ['id', 'name', 'group', 'unit', 'freq', 'threshold', 'par', 'supplierId', 'active', 'note'] },
   supplierItems: { table: 'supplier_items', key: ['supplierId', 'ingredientId'], fields: ['supplierId', 'ingredientId', 'buyUnit', 'factor', 'price', 'note'] },

@@ -197,7 +197,7 @@ views['ban-hang'] = () => {
   const gTxt = (g) => (g.any ? `${money(g.sum)} có VAT${g.full ? '' : ' (thiếu một số ngày)'}` : 'chưa có số có VAT');
   return `${demoNotice()}
   <div class="page-head"><div><div class="eyebrow">Bán hàng · ${esc(locName(L))}</div><h1>Doanh số<span class="dot">.</span></h1><p class="sub">Dữ liệu xuất từ Dotykačka, ghép với danh mục món để tính lượng nguyên liệu đã dùng.</p></div>
-    <div class="row">${S.mode === 'cloud' && S.me?.role === 'admin' ? '<button class="btn" data-act="pos-setup">Kết nối Dotykačka (webhook)</button>' : ''}<button class="btn primary" data-act="import-sales">Nhập file Dotykačka (CSV)</button></div></div>
+    <div class="row">${S.mode === 'cloud' && S.me?.role === 'admin' ? '<button class="btn" data-act="pos-setup">Kết nối Dotykačka (webhook)</button><button class="btn primary" data-act="dotypos">Tải từ Dotykačka (API)</button>' : ''}<button class="btn primary" data-act="import-sales">Nhập file Dotykačka (CSV)</button></div></div>
   <div class="grid g3">${perStore.map((p) => `<div class="card kpi"><div class="label">${esc(p.s.name)}</div><div class="value" style="color:${COLORS[p.s.id]}">${money(p.rev)}</div><div class="meta">chưa VAT · ${gTxt(p.g)}</div><div class="meta">${nf(p.qty, 0)} phần · ${fmtDate(from)} – ${fmtDate(to)}</div></div>`).join('')}</div>
   <div class="card"><div class="card-head"><div><h2>Theo món</h2><div class="small">${rows.length} món · tổng ${money(total)} chưa VAT${totalG.any ? ` · ${money(totalG.sum)} có VAT${totalG.full ? '' : ' (thiếu một số ngày)'}` : ''}</div></div>
     <div class="row"><label class="field">Từ ngày<input type="date" id="s-from" value="${from}"></label><label class="field">Đến ngày<input type="date" id="s-to" value="${to}"></label><button class="btn" data-act="export-sales">Xuất CSV</button></div></div>
@@ -229,17 +229,18 @@ const toISO = (s) => {
   return null;
 };
 
-function importSalesDrawer() {
-  drawer(`<h2>Nhập doanh số Dotykačka</h2><p class="sub">Xuất báo cáo “bán theo sản phẩm” từ Dotykačka dạng CSV cho từng cửa hàng, rồi chọn file ở đây. Món chưa có trong danh mục sẽ được hỏi để ghép hoặc tạo mới.</p>
+// pre: { locId, rows (first row = headings), title, note, onDone } when the rows come from the Dotykačka API instead of a file
+function importSalesDrawer(pre = null) {
+  const lockLoc = pre?.locId;
+  drawer(`<h2>${pre ? esc(pre.title) : 'Nhập doanh số Dotykačka'}</h2><p class="sub">${pre ? esc(pre.note || '') : 'Xuất báo cáo “bán theo sản phẩm” từ Dotykačka dạng CSV cho từng cửa hàng, rồi chọn file ở đây.'} Món chưa có trong danh mục sẽ được hỏi để ghép hoặc tạo mới.</p>
     <div class="form-grid" style="margin-top:16px">
-      <label class="field">Cửa hàng<select id="imp-loc">${S.stores().map((s) => `<option value="${s.id}" ${s.id === curLoc() ? 'selected' : ''}>${s.id} · ${esc(s.name)}</option>`).join('')}</select></label>
-      <label class="field">Ngày bán (nếu file không có cột ngày)<input type="date" id="imp-date" value="${S.todayISO()}"></label>
-      <label class="field" style="grid-column:1/-1">File CSV<input type="file" id="imp-file" accept=".csv,.txt"></label>
+      <label class="field">Cửa hàng<select id="imp-loc" ${lockLoc ? 'disabled' : ''}>${S.stores().map((s) => `<option value="${s.id}" ${s.id === (lockLoc || curLoc()) ? 'selected' : ''}>${s.id} · ${esc(s.name)}</option>`).join('')}</select></label>
+      <label class="field" ${pre ? 'hidden' : ''}>Ngày bán (nếu file không có cột ngày)<input type="date" id="imp-date" value="${S.todayISO()}"></label>
+      <label class="field" style="grid-column:1/-1${pre ? ';display:none' : ''}">File CSV<input type="file" id="imp-file" accept=".csv,.txt"></label>
     </div><div id="imp-map" style="margin-top:18px"></div>`, (el, close) => {
     let rows = [];
-    el.querySelector('#imp-file').addEventListener('change', async (e) => {
-      const f = e.target.files[0]; if (!f) return;
-      rows = parseCSV(await f.text());
+    const load = (rowsIn) => {
+      rows = rowsIn;
       if (rows.length < 2) { el.querySelector('#imp-map').innerHTML = '<p class="pill check">File trống hoặc không đọc được.</p>'; return; }
       const head = rows[0];
       const guess = (re) => head.findIndex((h) => re.test(h));
@@ -309,8 +310,14 @@ function importSalesDrawer() {
         for (const p of ok) { const k = p.date + '|' + p.dish.id; const x = agg.get(k) || { date: p.date, locationId: locId, dishId: p.dish.id, qty: 0, revenueNet: 0, revenueGross: p.gross == null ? null : 0, discountNet: p.disc == null ? null : 0 }; x.qty += p.qty; x.revenueNet += p.net; if (p.gross != null) x.revenueGross = (x.revenueGross || 0) + p.gross; if (p.disc != null) x.discountNet = S.round((x.discountNet || 0) + Math.abs(p.disc), 2); agg.set(k, x); }
         st().sales.push(...agg.values());
         S.save(); close(); toast(`Đã nhập ${agg.size} dòng doanh số cho ${locId}` + (made ? ` · ${made} món mới` : '') + (linked ? ` · ${linked} tên đã ghép` : ''));
+        pre?.onDone?.();
       };
+    };
+    el.querySelector('#imp-file').addEventListener('change', async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      load(parseCSV(await f.text()));
     });
+    if (pre) load(pre.rows);
   });
 }
 
@@ -1282,6 +1289,123 @@ async function gmailSetupDrawer() {
 }
 
 // ----- Dotykačka webhook (Obroty -> pos_events; turned into sales once the payload format is known) -----
+// ----- Dotykačka API v2: pull sales per dish -----
+const API_HEAD = ['Dzień', 'Produkt', 'Sprzedana ilość', 'Wartość sprzedaży netto', 'Wartość sprzedaży brutto', 'Rabat netto'];
+function dotyposDrawer() {
+  drawer(`<h2>Tải doanh số từ Dotykačka</h2><p class="sub">App hỏi thẳng Dotykačka số món bán ra từng ngày ở từng quán, không cần xuất file.</p><div id="dp-body" class="small">Đang kiểm tra…</div>`, async (el) => {
+    el.style.width = 'min(820px, 100%)';
+    const body = el.querySelector('#dp-body');
+    const call = (b) => S.cloud.callFunction('pos', b);
+    const fail = (e) => { body.insertAdjacentHTML('afterbegin', `<div class="notice" style="margin-bottom:10px"><span class="pill check">Lỗi</span> ${esc(e.message)}</div>`); };
+    const credsForm = (st0) => {
+      body.innerHTML = `<p>${st0?.hasClient ? 'Nhập lại để thay Client ID / Secret (kết nối cũ sẽ phải duyệt lại).' : 'Bước 1: dán <b>Client ID</b> và <b>Client Secret</b> trong email Dotykačka gửi. Secret được cất trên máy chủ, sau đó không hiện lại.'}</p>
+        <div class="form-grid" style="margin-top:10px"><label class="field">Client ID<input class="inp" id="dp-id" autocomplete="off" value="${esc(st0?.clientId || '')}"></label>
+        <label class="field">Client Secret<input class="inp" id="dp-secret" type="password" autocomplete="new-password"></label></div>
+        <div class="row end" style="margin-top:12px">${st0?.hasClient ? '<button class="btn" id="dp-back">Thôi</button>' : ''}<button class="btn primary" id="dp-save">Lưu</button></div>`;
+      body.querySelector('#dp-back')?.addEventListener('click', refresh);
+      body.querySelector('#dp-save').onclick = async (e) => {
+        e.target.disabled = true;
+        try { await call({ action: 'api-config', clientId: body.querySelector('#dp-id').value, clientSecret: body.querySelector('#dp-secret').value }); toast('Đã lưu'); refresh(); }
+        catch (err) { e.target.disabled = false; fail(err); }
+      };
+    };
+    const connect = async (e) => {
+      e.target.disabled = true;
+      try {
+        // Dotykačka's connector page must be opened with a form POST; the signature comes from the server
+        const r = await call({ action: 'api-connect' });
+        const f = document.createElement('form'); f.method = 'POST'; f.action = r.action;
+        for (const [n, v] of Object.entries(r.fields)) { const i = document.createElement('input'); i.type = 'hidden'; i.name = n; i.value = v; f.appendChild(i); }
+        document.body.appendChild(f); f.submit();
+      } catch (err) { e.target.disabled = false; fail(err); }
+    };
+    const pull = async (from, to) => {
+      const btn = body.querySelector('#dp-go'); btn.disabled = true;
+      const msg = body.querySelector('#dp-msg');
+      const all = []; let items = 0, canceled = 0;
+      try {
+        for (let d = from; d <= to; d = S.addDays(d, 7)) {
+          const end = S.addDays(d, 6) < to ? S.addDays(d, 6) : to;
+          msg.textContent = `Đang tải ${fmtDate(d)} – ${fmtDate(end)}…`;
+          const r = await call({ action: 'api-sales', from: d, to: end });
+          all.push(...r.rows); items += r.items; canceled += r.canceled;
+        }
+      } catch (err) { btn.disabled = false; msg.textContent = ''; return fail(err); }
+      btn.disabled = false;
+      const byLoc = new Map(), unmapped = new Map();
+      for (const r of all) {
+        const loc = st().locations.find((l) => l.posBranchId === r.branchId);
+        if (!loc) { unmapped.set(r.branchId, (unmapped.get(r.branchId) || 0) + r.qty); continue; }
+        if (!byLoc.has(loc.id)) byLoc.set(loc.id, []);
+        byLoc.get(loc.id).push([r.date, r.name, r.qty, r.net, r.gross, r.discNet]);
+      }
+      msg.innerHTML = `Đã tải ${nf(items, 0)} dòng món${canceled ? ` (bỏ ${nf(canceled, 0)} dòng đã hủy)` : ''}.${unmapped.size ? ` <b>${nf([...unmapped.values()].reduce((a, b) => a + b, 0), 0)} phần</b> thuộc chi nhánh chưa gắn quán, đã bỏ qua.` : ''}`;
+      if (!byLoc.size) return toast('Không có doanh số cho quán nào trong khoảng này');
+      const queue = [...byLoc.entries()];
+      const next = () => {
+        const it = queue.shift(); if (!it) return toast('Đã nhập xong doanh số từ Dotykačka');
+        const [locId, rows] = it;
+        importSalesDrawer({ locId, rows: [API_HEAD, ...rows], title: `Doanh số ${S.loc(locId).name} · ${fmtDate(from)} – ${fmtDate(to)}`, note: `Từ Dotykačka. Lưu sẽ thay doanh số của quán này trong các ngày đó.${queue.length ? ` Sau đó còn ${queue.length} quán.` : ''}`, onDone: next });
+      };
+      next();
+    };
+    const connected = async (st0) => {
+      body.innerHTML = `<p><span class="pill ok">Đã kết nối</span> cloud ${esc(st0.cloudId)}${st0.connectedAt ? ` · ${fmtDate(st0.connectedAt.slice(0, 10))}` : ''}${st0.connectedBy ? ` · ${esc(st0.connectedBy)}` : ''}</p><div id="dp-br" style="margin-top:10px">Đang tải danh sách chi nhánh…</div>`;
+      let branches;
+      try { branches = (await call({ action: 'api-branches' })).branches.filter((b) => !b.deleted); }
+      catch (err) { body.querySelector('#dp-br').innerHTML = ''; fail(err); return; }
+      // a new connection: guess branch -> restaurant by name
+      for (const b of branches) {
+        if (st().locations.some((l) => l.posBranchId === b.id)) continue;
+        const n = S.normName(b.name);
+        const l = S.stores().find((x) => !x.posBranchId && (n.includes(S.normName(x.name)) || S.normName(x.name).includes(n)));
+        if (l) l.posBranchId = b.id;
+      }
+      const end = S.addDays(S.todayISO(), -1);
+      const last = S.lastSalesDate();
+      const from0 = last && last < end ? S.addDays(last, 1) : S.addDays(end, -6);
+      body.querySelector('#dp-br').innerHTML = `<h3>Chi nhánh trong Dotykačka</h3>
+        <div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Chi nhánh</th><th>Là quán</th></tr></thead><tbody>
+        ${branches.map((b) => { const cur = st().locations.find((l) => l.posBranchId === b.id)?.id || ''; return `<tr><td class="strong">${esc(b.name)} <span class="small mono">#${esc(b.id)}</span></td><td><select class="inp" data-br="${esc(b.id)}"><option value="">— không dùng —</option>${S.stores().map((l) => `<option value="${l.id}" ${l.id === cur ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></td></tr>`; }).join('')}
+        </tbody></table></div>
+        <h3 style="margin-top:16px">Tải doanh số</h3>
+        <div class="form-grid" style="margin-top:8px"><label class="field">Từ ngày<input type="date" id="dp-from" value="${from0 <= end ? from0 : end}"></label><label class="field">Đến ngày<input type="date" id="dp-to" value="${end}" max="${S.todayISO()}"></label></div>
+        <p class="small" style="margin:8px 0 0">Ngày tính theo giờ Warszawa, theo lúc đóng hóa đơn. Tải lại cùng ngày sẽ thay số cũ, không cộng hai lần. Hôm nay chưa xong thì nên tải từ ngày mai.</p>
+        <div class="row" style="margin-top:12px;justify-content:space-between"><span id="dp-msg" class="small"></span><button class="btn primary" id="dp-go">Tải doanh số</button></div>
+        <div class="row" style="margin-top:18px;gap:14px"><a href="#" id="dp-creds" class="small">Đổi Client ID / Secret</a><a href="#" id="dp-off" class="small">Ngắt kết nối</a></div>`;
+      S.save();
+      body.querySelectorAll('[data-br]').forEach((sel) => (sel.onchange = () => {
+        st().locations.forEach((l) => { if (l.posBranchId === sel.dataset.br) l.posBranchId = null; });
+        if (sel.value) { const l = S.loc(sel.value); l.posBranchId = sel.dataset.br; }
+        S.save(); connected(st0);
+      }));
+      body.querySelector('#dp-go').onclick = () => {
+        const from = body.querySelector('#dp-from').value, to = body.querySelector('#dp-to').value;
+        if (!from || !to || to < from) return toast('Chọn khoảng ngày');
+        if (S.addDays(from, 92) < to) return toast('Tối đa khoảng 3 tháng mỗi lần');
+        if (!st().locations.some((l) => l.posBranchId)) return toast('Gắn ít nhất một chi nhánh với quán');
+        pull(from, to);
+      };
+      body.querySelector('#dp-creds').onclick = (e) => { e.preventDefault(); credsForm(st0); };
+      body.querySelector('#dp-off').onclick = async (e) => { e.preventDefault(); if (!confirm('Ngắt kết nối Dotykačka? Muốn dùng lại phải duyệt lại trên trang Dotykačka.')) return; try { await call({ action: 'api-disconnect' }); refresh(); } catch (err) { fail(err); } };
+    };
+    const refresh = async () => {
+      let st0;
+      try { st0 = await call({ action: 'api-status' }); } catch (err) { body.innerHTML = ''; return fail(err); }
+      if (!st0.hasClient) return credsForm(st0);
+      if (!st0.connected) {
+        body.innerHTML = `<p>Bước 2: bấm nút dưới đây. Trang Dotykačka sẽ mở ra: đăng nhập, chọn cloud của công ty và bấm cho phép. Xong sẽ tự quay về app.</p>
+          <div class="row" style="margin-top:12px;justify-content:space-between"><a href="#" id="dp-creds" class="small">Đổi Client ID / Secret</a><button class="btn primary" id="dp-connect">Kết nối với Dotykačka</button></div>`;
+        body.querySelector('#dp-connect').onclick = connect;
+        body.querySelector('#dp-creds').onclick = (e) => { e.preventDefault(); credsForm(st0); };
+        return;
+      }
+      connected(st0);
+    };
+    refresh();
+  });
+}
+
 function posSetupDrawer() {
   drawer(`<h2>Kết nối Dotykačka (webhook)</h2><p class="sub">Dotykačka tự gửi từng hóa đơn bán ra tới app ngay khi đóng bàn, không cần xuất file CSV.</p><div id="pos-body" class="small">Đang kiểm tra…</div>`, async (el) => {
     el.style.width = 'min(760px, 100%)';
@@ -1420,6 +1544,11 @@ views['cai-dat'] = () => `<div class="page-head"><div><div class="eyebrow">Dữ 
 
 // ---------- router ----------
 function render() {
+  const back = location.hash.match(/\?dotypos=([a-z]+)/);
+  if (back) {
+    history.replaceState(null, '', location.pathname + location.search + location.hash.replace(/\?dotypos=[a-z]+/, ''));
+    setTimeout(() => { toast(back[1] === 'ok' ? 'Đã kết nối Dotykačka' : back[1] === 'expired' ? 'Kết nối Dotykačka hết hạn, thử lại' : 'Chưa cho phép truy cập Dotykačka'); if (S.mode === 'cloud' && S.me?.role === 'admin') dotyposDrawer(); }, 300);
+  }
   const [route = 'tong-quan', sub] = location.hash.replace(/^#\/?/, '').split('/');
   const name = views[route] ? route : 'tong-quan';
   renderShell(name === 'nhan-qr' ? 'danh-muc' : name);
@@ -1543,6 +1672,7 @@ document.addEventListener('click', (e) => {
   if (act === 'reset' && confirm('Xóa mọi thay đổi và nạp lại dữ liệu từ file Excel gốc (kèm dữ liệu mẫu)?')) { S.resetToSeed(true); toast('Đã khôi phục'); }
   if (act === 'import-sales') importSalesDrawer();
   if (act === 'pos-setup') posSetupDrawer();
+  if (act === 'dotypos') dotyposDrawer();
   if (act === 'new-dish') dishDrawer(null);
   if (act === 'new-ing') ingDrawer(null);
   if (act === 'new-supplier') supDrawer(null);
