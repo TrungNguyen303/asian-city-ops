@@ -1,5 +1,5 @@
-import * as S from './store.js?v=0a4bbab4c9';
-import * as SC from './scanner.js?v=0a4bbab4c9';
+import * as S from './store.js?v=aedd06d99e';
+import * as SC from './scanner.js?v=aedd06d99e';
 
 const st = () => S.state; // state can be replaced (reset/import), always read through st()
 
@@ -198,6 +198,7 @@ views['ban-hang'] = () => {
   return `${demoNotice()}
   <div class="page-head"><div><div class="eyebrow">Bán hàng · ${esc(locName(L))}</div><h1>Doanh số<span class="dot">.</span></h1><p class="sub">Dữ liệu xuất từ Dotykačka, ghép với danh mục món để tính lượng nguyên liệu đã dùng.</p></div>
     <div class="row">${S.mode === 'cloud' && S.me?.role === 'admin' ? '<button class="btn" data-act="pos-setup">Kết nối Dotykačka (webhook)</button><button class="btn primary" data-act="dotypos">Tải từ Dotykačka (API)</button>' : ''}<button class="btn primary" data-act="import-sales">Nhập file Dotykačka (CSV)</button></div></div>
+  ${S.mode === 'cloud' && S.me?.role === 'admin' ? '<div id="dp-auto"></div>' : ''}
   <div class="grid g3">${perStore.map((p) => `<div class="card kpi"><div class="label">${esc(p.s.name)}</div><div class="value" style="color:${COLORS[p.s.id]}">${money(p.rev)}</div><div class="meta">chưa VAT · ${gTxt(p.g)}</div><div class="meta">${nf(p.qty, 0)} phần · ${fmtDate(from)} – ${fmtDate(to)}</div></div>`).join('')}</div>
   <div class="card"><div class="card-head"><div><h2>Theo món</h2><div class="small">${rows.length} món · tổng ${money(total)} chưa VAT${totalG.any ? ` · ${money(totalG.sum)} có VAT${totalG.full ? '' : ' (thiếu một số ngày)'}` : ''}</div></div>
     <div class="row"><label class="field">Từ ngày<input type="date" id="s-from" value="${from}"></label><label class="field">Đến ngày<input type="date" id="s-to" value="${to}"></label><button class="btn" data-act="export-sales">Xuất CSV</button></div></div>
@@ -1290,6 +1291,30 @@ async function gmailSetupDrawer() {
 
 // ----- Dotykačka webhook (Obroty -> pos_events; turned into sales once the payload format is known) -----
 // ----- Dotykačka API v2: pull sales per dish -----
+// Nightly Dotykačka pull (runs on the server): days it held back because of unknown dish names, and the last run.
+async function mountDpAuto(box) {
+  let pend = [], last = null;
+  try {
+    [pend, [last]] = await Promise.all([
+      S.cloud.rest('GET', 'pos_pending?select=*&status=eq.open&order=date,location_id'),
+      S.cloud.rest('GET', 'pos_sync_log?select=*&order=ran_at.desc&limit=1'),
+    ]);
+  } catch { return; }
+  if (!box.isConnected || (!pend.length && !last)) return;
+  const when = last ? new Date(last.ran_at).toLocaleString('vi-VN', { timeZone: 'Europe/Warsaw', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  box.innerHTML = `${pend.length ? `<div class="card"><div class="card-head"><div><h2>Doanh số tự động chờ ghép món</h2><div class="small">Bản tải đêm có tên món chưa có trong danh mục, nên chưa lưu những ngày này. Mở từng ngày, ghép hoặc tạo món rồi lưu. App nhớ lựa chọn cho các đêm sau.</div></div></div>
+      <div class="table-wrap"><table><tbody>${pend.map((p, i) => `<tr><td class="strong">${esc(S.loc(p.location_id)?.name || p.location_id)}</td><td>${fmtDate(p.date)}</td><td class="small">${p.unmatched.map(esc).join(', ')}</td><td class="num"><button class="btn" data-dppend="${i}">Xem &amp; lưu</button></td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    ${last ? `<p class="small" style="margin:0 0 12px;${last.ok ? '' : 'color:var(--accent)'}">Dotykačka tự tải mỗi đêm · lần gần nhất ${esc(when)}: ${esc(last.message || '')}</p>` : ''}`;
+  box.querySelectorAll('[data-dppend]').forEach((b) => (b.onclick = () => {
+    const p = pend[+b.dataset.dppend];
+    importSalesDrawer({ locId: p.location_id, rows: [API_HEAD, ...p.rows], title: `Doanh số ${S.loc(p.location_id)?.name || p.location_id} · ${fmtDate(p.date)}`, note: 'Từ bản tải tự động đêm qua. Lưu sẽ thay doanh số của quán này trong ngày đó.',
+      onDone: async () => {
+        try { await S.cloud.rest('PATCH', `pos_pending?location_id=eq.${encodeURIComponent(p.location_id)}&date=eq.${p.date}`, { status: 'done', updated_at: new Date().toISOString() }); } catch (err) { toast(err.message); }
+        const now = document.querySelector('#dp-auto'); // saving redraws the page, so use the current box
+        if (now) mountDpAuto(now);
+      } });
+  }));
+}
 const API_HEAD = ['Dzień', 'Produkt', 'Sprzedana ilość', 'Wartość sprzedaży netto', 'Wartość sprzedaży brutto', 'Rabat netto'];
 function dotyposDrawer() {
   drawer(`<h2>Tải doanh số từ Dotykačka</h2><p class="sub">App hỏi thẳng Dotykačka số món bán ra từng ngày ở từng quán, không cần xuất file.</p><div id="dp-body" class="small">Đang kiểm tra…</div>`, async (el) => {
@@ -1379,7 +1404,17 @@ function dotyposDrawer() {
         <p class="small" style="margin:8px 0 0">Ngày tính theo giờ Warszawa, theo lúc đóng hóa đơn. Tải lại cùng ngày sẽ thay số cũ, không cộng hai lần. Hôm nay chưa xong thì nên tải từ ngày mai.</p>
         <div class="row" style="margin-top:12px;justify-content:space-between"><span id="dp-msg" class="small"></span><button class="btn primary" id="dp-go">Tải doanh số</button></div>
         ${S.stores().some((l) => !l.posBranchId) ? `<p class="small" style="margin:10px 0 0;color:var(--accent)">Chưa có chi nhánh cho: ${S.stores().filter((l) => !l.posBranchId).map((l) => esc(l.name)).join(', ')}. Quán đó nhập bằng file CSV (nút “Nhập file Dotykačka (CSV)”), hoặc nếu cloud của quán có giấy phép KOMPLET thì bấm “+ Kết nối thêm cloud” ở trên.</p>` : ''}
+        <h3 style="margin-top:16px">Tự động mỗi đêm</h3>
+        <p class="small" style="margin:6px 0 0">Khoảng 4:30 sáng, máy chủ tự tải 3 ngày gần nhất cho các quán đã gắn chi nhánh và lưu luôn. Ngày nào có tên món lạ thì giữ lại để bạn ghép trên trang Bán hàng.</p>
+        <div class="row" style="margin-top:8px;justify-content:space-between"><span id="dp-auto-msg" class="small"></span><button class="btn" id="dp-now">Chạy ngay</button></div>
         <div class="row" style="margin-top:18px;gap:14px"><a href="#" id="dp-creds" class="small">Đổi Client ID / Secret</a></div>`;
+      body.querySelector('#dp-now').onclick = async (e) => {
+        if (S.unsaved()) return toast('Đang lưu thay đổi, thử lại sau vài giây');
+        e.target.disabled = true; const m = body.querySelector('#dp-auto-msg'); m.textContent = 'Đang tải 3 ngày gần nhất…';
+        try { const r = await call({ action: 'api-nightly' }); m.textContent = r.message; await S.reloadCloud(); render(); }
+        catch (err) { m.textContent = ''; fail(err); }
+        e.target.disabled = false;
+      };
       S.save();
       body.querySelectorAll('[data-br]').forEach((sel) => (sel.onchange = () => {
         st().locations.forEach((l) => { if (l.posBranchId === sel.dataset.br) l.posBranchId = null; });
@@ -1589,6 +1624,7 @@ function bindView(name, sub) {
   v.querySelectorAll('[data-gfile]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); openInvoiceFile(a.dataset.gfile); }));
   if (v.querySelector('#members')) mountMembers(v.querySelector('#members'));
   if (v.querySelector('#pl-table')) mountPnl(v);
+  if (v.querySelector('#dp-auto')) mountDpAuto(v.querySelector('#dp-auto'));
   const on = (sel, ev, fn) => v.querySelector(sel)?.addEventListener(ev, fn);
   on('#s-from', 'change', (e) => { sessionStorage.salesFrom = e.target.value; render(); });
   on('#s-to', 'change', (e) => { sessionStorage.salesTo = e.target.value; render(); });
