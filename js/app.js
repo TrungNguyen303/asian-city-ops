@@ -1,5 +1,5 @@
-import * as S from './store.js?v=aedd06d99e';
-import * as SC from './scanner.js?v=aedd06d99e';
+import * as S from './store.js?v=e79910daf0';
+import * as SC from './scanner.js?v=e79910daf0';
 
 const st = () => S.state; // state can be replaced (reset/import), always read through st()
 
@@ -601,21 +601,26 @@ function dishDrawer(id) {
 
 // ----- Recipes overview -----
 views['cong-thuc'] = () => {
-  const end = S.lastSalesDate();
-  const sold = soldByDish('ALL', S.addDays(end, -13), end);
-  const withR = Object.keys(st().recipes).map((id) => S.dish(id)).filter(Boolean);
+  const L = S.stores().some((s) => s.id === curLoc()) ? curLoc() : 'ALL'; // the warehouse sells nothing: show every restaurant
+  const here = (d) => L === 'ALL' || d.stores.includes(L);
+  // restaurants are imported on different days, so the 14 days end at this restaurant's own last sale
+  const end = st().sales.reduce((m, s) => ((L === 'ALL' || s.locationId === L) && s.date > m ? s.date : m), '') || S.lastSalesDate();
+  const sold = soldByDish(L, S.addDays(end, -13), end);
+  const withR = Object.keys(st().recipes).map((id) => S.dish(id)).filter((d) => d && here(d));
   const prioRank = { Cao: 0, 'Trung bình': 1, Thấp: 2 };
-  const todo = st().dishes.filter((d) => d.active && !st().recipes[d.id]).sort((a, b) => (sold.get(b.id)?.qty || 0) - (sold.get(a.id)?.qty || 0) || (prioRank[a.priority] ?? 1) - (prioRank[b.priority] ?? 1)).slice(0, 40);
-  const perStore = S.stores().map((s) => { const all = st().dishes.filter((d) => d.stores.includes(s.id)); const has = all.filter((d) => st().recipes[d.id]).length; return { s, all: all.length, has }; });
-  return `${demoNotice()}<div class="page-head"><div><div class="eyebrow">Công thức</div><h1>Định lượng &amp; giá vốn<span class="dot">.</span></h1><p class="sub">Mỗi món bán ra trừ nguyên liệu theo định lượng × (1 + hao hụt). Món chưa có công thức thì không trừ kho.</p></div></div>
-  <div class="grid g3">${perStore.map((p) => `<div class="card kpi"><div class="label">${esc(p.s.name)}</div><div class="value" style="color:${COLORS[p.s.id]}">${p.has} / ${p.all}</div><div class="meta">món có công thức<div class="bar" style="margin-top:8px"><span style="width:${(p.has / p.all) * 100}%;background:${COLORS[p.s.id]}"></span></div></div></div>`).join('')}</div>
+  const todoAll = st().dishes.filter((d) => d.active && here(d) && !st().recipes[d.id]).sort((a, b) => (sold.get(b.id)?.qty || 0) - (sold.get(a.id)?.qty || 0) || (prioRank[a.priority] ?? 1) - (prioRank[b.priority] ?? 1));
+  const todo = todoAll.slice(0, 40);
+  const perStore = S.stores().filter((s) => L === 'ALL' || s.id === L).map((s) => { const all = st().dishes.filter((d) => d.stores.includes(s.id)); const has = all.filter((d) => st().recipes[d.id]).length; return { s, all: all.length, has }; });
+  return `${demoNotice()}<div class="page-head"><div><div class="eyebrow">Công thức · ${esc(L === 'ALL' ? 'Tất cả cửa hàng' : locName(L))}</div><h1>Định lượng &amp; giá vốn<span class="dot">.</span></h1><p class="sub">Mỗi món bán ra trừ nguyên liệu theo định lượng × (1 + hao hụt). Món chưa có công thức thì không trừ kho.</p></div></div>
+  <div class="tabs no-print" style="margin-bottom:18px">${[['ALL', 'Tất cả'], ...S.stores().map((s) => [s.id, s.name])].map(([id, t]) => `<button type="button" class="tab ${id === L ? 'active' : ''}" data-recloc="${id}" aria-pressed="${id === L}">${esc(t)}</button>`).join('')}</div>
+  <div class="grid g3">${perStore.map((p) => `<div class="card kpi"><div class="label">${esc(p.s.name)}</div><div class="value" style="color:${COLORS[p.s.id]}">${p.has} / ${p.all}</div><div class="meta">món có công thức<div class="bar" style="margin-top:8px"><span style="width:${p.all ? (p.has / p.all) * 100 : 0}%;background:${COLORS[p.s.id]}"></span></div></div></div>`).join('')}</div>
   <div class="grid g2" style="margin-top:18px">
-    <div class="card"><h2>Món đã có công thức</h2><div class="small" style="margin-bottom:8px">Định lượng trong file Excel đang là số ví dụ, cần bếp kiểm tra lại</div>
+    <div class="card"><h2>Món đã có công thức (${withR.length})</h2><div class="small" style="margin-bottom:8px">Định lượng trong file Excel đang là số ví dụ, cần bếp kiểm tra lại</div>
       <div class="table-wrap"><table><thead><tr><th>Món</th><th>Nguyên liệu</th><th class="num">Giá vốn</th></tr></thead><tbody>
-      ${withR.map((d) => { const pc = S.portionCost(d.id); return `<tr class="clickable" data-dish="${d.id}"><td class="strong">${esc(d.name)}<div class="small">${d.stores.join(', ')}</div></td><td class="small">${st().recipes[d.id].map((l) => `${esc(S.ing(l.ingredientId)?.name)} ${nf(l.qty, 3)}${esc(S.ing(l.ingredientId)?.unit)}`).join(' · ')}</td><td class="num">${pc == null ? '—' : nf(pc) + ' zł'}</td></tr>`; }).join('')}
+      ${withR.map((d) => { const pc = S.portionCost(d.id); return `<tr class="clickable" data-dish="${d.id}"><td class="strong">${esc(d.name)}<div class="small">${d.stores.join(', ')}</div></td><td class="small">${st().recipes[d.id].map((l) => `${esc(S.ing(l.ingredientId)?.name)} ${nf(l.qty, 3)}${esc(S.ing(l.ingredientId)?.unit)}`).join(' · ')}</td><td class="num">${pc == null ? '—' : nf(pc) + ' zł'}</td></tr>`; }).join('') || '<tr><td colspan="3" class="empty">Chưa có món nào có công thức.</td></tr>'}
       </tbody></table></div></div>
-    <div class="card"><h2>Cần tạo công thức</h2><div class="small" style="margin-bottom:8px">Xếp theo số phần bán 14 ngày, rồi theo mức ưu tiên</div>
-      ${todo.map((d) => `<div class="list-row"><div style="flex:1"><div class="strong">${esc(d.name)}</div><div class="small">${d.stores.join(', ')} · ${esc(S.dishGroup(d))}</div></div><span class="mono small">${sold.get(d.id)?.qty || 0} phần</span><button class="btn small" data-dish="${d.id}">Tạo</button></div>`).join('')}
+    <div class="card"><h2>Cần tạo công thức (${todoAll.length})</h2><div class="small" style="margin-bottom:8px">Xếp theo số phần bán 14 ngày đến ${fmtDate(end)}, rồi theo mức ưu tiên${todoAll.length > todo.length ? ` · hiện ${todo.length} món đầu` : ''}</div>
+      ${todo.map((d) => `<div class="list-row"><div style="flex:1"><div class="strong">${esc(d.name)}</div><div class="small">${d.stores.join(', ')} · ${esc(S.dishGroup(d, L === 'ALL' ? null : L))}</div></div><span class="mono small">${sold.get(d.id)?.qty || 0} phần</span><button class="btn small" data-dish="${d.id}">Tạo</button></div>`).join('') || '<div class="empty">Tất cả món đã có công thức.</div>'}
     </div></div>`;
 };
 
@@ -1625,6 +1630,7 @@ function bindView(name, sub) {
   if (v.querySelector('#members')) mountMembers(v.querySelector('#members'));
   if (v.querySelector('#pl-table')) mountPnl(v);
   if (v.querySelector('#dp-auto')) mountDpAuto(v.querySelector('#dp-auto'));
+  v.querySelectorAll('[data-recloc]').forEach((b) => (b.onclick = () => { st().ui.location = b.dataset.recloc; sessionStorage.menuPage = 0; S.save(); }));
   const on = (sel, ev, fn) => v.querySelector(sel)?.addEventListener(ev, fn);
   on('#s-from', 'change', (e) => { sessionStorage.salesFrom = e.target.value; render(); });
   on('#s-to', 'change', (e) => { sessionStorage.salesTo = e.target.value; render(); });
