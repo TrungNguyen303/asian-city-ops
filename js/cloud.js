@@ -67,7 +67,8 @@ async function token() {
 export const headers = async (extra = {}) => ({ apikey: SUPABASE_KEY, Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json', ...extra });
 
 export async function rest(method, path, body, extra) {
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { method, headers: await headers(extra), body: body === undefined ? undefined : JSON.stringify(body) });
+  // x-app-build: the database refuses changes from app versions older than 2, which could overwrite newer data
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { method, headers: await headers({ 'x-app-build': '2', ...extra }), body: body === undefined ? undefined : JSON.stringify(body) });
   if (!r.ok) {
     const j = await r.json().catch(() => ({}));
     throw Object.assign(new Error(j.message || `Lỗi máy chủ ${r.status}`), { status: r.status, auth: r.status === 401 });
