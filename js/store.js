@@ -1,7 +1,7 @@
 // Data layer: one state object, saved to localStorage. Every screen reads through these helpers,
 // so swapping localStorage for a real backend (Supabase/Postgres) later only touches this file.
-import { SEED } from './seed.js?v=72cf614f04';
-import * as C from './cloud.js?v=72cf614f04';
+import { SEED } from './seed.js?v=252eed0784';
+import * as C from './cloud.js?v=252eed0784';
 
 const KEY = 'asian-city-ops/v1';
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -75,7 +75,7 @@ export async function flush() {
 export const unsaved = () => mode === 'cloud' && (sync.status !== 'ok' || C.hasPending(state));
 
 // write without re-rendering the page (for changes made inside an open scanner)
-export function persist() { if (mode === 'demo') localStorage.setItem(KEY, JSON.stringify(state)); else scheduleSync(); }
+export function persist() { useCache = null; if (mode === 'demo') localStorage.setItem(KEY, JSON.stringify(state)); else scheduleSync(); }
 
 export function save() {
   persist();
@@ -135,14 +135,26 @@ export function dishGroup(d, locId) {
 export function theoreticalUse(locId, ingId, from, to) {
   // from exclusive, to inclusive (ISO dates)
   let total = 0;
-  for (const s of state.sales) {
-    if (s.locationId !== locId || s.date <= from || s.date > to) continue;
-    const lines = state.recipes[s.dishId];
-    if (!lines) continue;
-    for (const l of lines) if (l.ingredientId === ingId) total += s.qty * l.qty * (1 + l.waste);
-  }
+  for (const [date, qty] of useIndex().get(locId + '|' + ingId) || []) if (date > from && date <= to) total += qty;
   return total;
 }
+// What every sale used, grouped by location and ingredient. Built once per screen refresh: with hundreds of recipes,
+// going through all sales again for each ingredient is too slow on a phone.
+let useCache = null;
+function useIndex() {
+  if (useCache?.state === state) return useCache.map;
+  const map = new Map();
+  for (const s of state.sales) for (const l of state.recipes[s.dishId] || []) {
+    const k = s.locationId + '|' + l.ingredientId;
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push([s.date, s.qty * l.qty * (1 + l.waste)]);
+  }
+  useCache = { state, map };
+  setTimeout(() => { useCache = null; }, 0);
+  return map;
+}
+// A draft recipe is an estimate the kitchen has not checked yet (the mark is kept on its lines).
+export const isDraft = (dishId) => !!state.recipes[dishId]?.some((l) => l.draft);
 
 // latest stock snapshot (opening entry or count) on or before `date`, optionally strictly before
 export function baseline(locId, ingId, date, strict = false) {
@@ -224,7 +236,8 @@ export function addDays(iso, n) {
   return d.toISOString().slice(0, 10);
 }
 export function lastSalesDate() {
-  return state.sales.reduce((m, s) => (s.date > m ? s.date : m), '') || todayISO();
+  useIndex();
+  return (useCache.last ??= state.sales.reduce((m, s) => (s.date > m ? s.date : m), '')) || todayISO();
 }
 
 // match a POS product name to a dish (exact, then case/space-insensitive)

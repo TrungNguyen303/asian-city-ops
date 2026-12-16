@@ -1,5 +1,5 @@
-import * as S from './store.js?v=72cf614f04';
-import * as SC from './scanner.js?v=72cf614f04';
+import * as S from './store.js?v=252eed0784';
+import * as SC from './scanner.js?v=252eed0784';
 
 const st = () => S.state; // state can be replaced (reset/import), always read through st()
 
@@ -125,6 +125,7 @@ views['tong-quan'] = () => {
   const recipeIds = new Set(Object.keys(st().recipes));
   const soldQty = [...sold.values()].reduce((a, x) => a + x.qty, 0);
   const coveredQty = [...sold.entries()].filter(([id]) => recipeIds.has(id)).reduce((a, [, x]) => a + x.qty, 0);
+  const draftQty = [...sold.entries()].filter(([id]) => S.isDraft(id)).reduce((a, [, x]) => a + x.qty, 0);
   const coverage = soldQty ? (coveredQty / soldQty) * 100 : 0;
   const top = [...sold.entries()].sort((a, b) => b[1].qty - a[1].qty).slice(0, 7);
   const missing = [...sold.entries()].filter(([id]) => !recipeIds.has(id)).sort((a, b) => b[1].qty - a[1].qty).slice(0, 6);
@@ -146,7 +147,8 @@ views['tong-quan'] = () => {
   for (const lid of coverLocs) for (const iid of S.usedIngredientIds()) {
     const use = avgDailyUse(lid, iid, end);
     if (use <= 0) continue;
-    const stock = S.expectedAt(lid, iid, end).expected;
+    const e = S.expectedAt(lid, iid, end), stock = e.expected;
+    if (e.base.kind === 'none' && !e.receipts && !e.tIn) continue; // never counted or received: nothing to forecast from
     cover.push({ lid, iid, stock, days: stock / use });
   }
   cover.sort((a, b) => a.days - b.days);
@@ -161,7 +163,7 @@ views['tong-quan'] = () => {
     <div class="card kpi"><div class="label">Doanh thu chưa VAT · 7 ngày</div><div class="value">${money(rev)}</div><div class="meta">${delta == null ? 'Chưa có tuần trước để so' : `${delta >= 0 ? '+' : ''}${nf(delta, 1)}% so với 7 ngày trước`}</div></div>
     <div class="card kpi"><div class="label">Phần đã bán · 7 ngày</div><div class="value">${nf(soldQty, 0)}</div><div class="meta">${nf(soldQty / openDays, 0)} phần / ngày mở cửa</div></div>
     <div class="card kpi ${checks.length ? 'warn' : 'good'}"><div class="label">Mặt hàng cần kiểm tra</div><div class="value">${checks.length}</div><div class="meta">Chênh lệch vượt ngưỡng ở lần kiểm kho gần nhất</div></div>
-    <div class="card kpi ${coverage < 60 ? 'warn' : 'good'}"><div class="label">Phần bán có công thức</div><div class="value">${nf(coverage, 0)}%</div><div class="meta"><div class="bar" style="margin-top:8px"><span style="width:${coverage}%"></span></div></div></div>
+    <div class="card kpi ${coverage < 60 ? 'warn' : 'good'}"><div class="label">Phần bán có công thức</div><div class="value">${nf(coverage, 0)}%</div><div class="meta"><div class="bar" style="margin-top:8px"><span style="width:${coverage}%"></span></div>${draftQty ? `${nf((draftQty / soldQty) * 100, 0)}% là công thức nháp` : ''}</div></div>
   </div>
   <div class="grid g-side" style="margin-top:18px">
     <div class="card chart"><div class="card-head"><div><h2>Nhịp doanh thu</h2><div class="small">Doanh thu chưa VAT theo ngày, 14 ngày</div></div><a class="btn ghost small" href="#/ban-hang">Chi tiết →</a></div>
@@ -554,6 +556,7 @@ function dishDrawer(id) {
   const isNew = !id;
   const d = isNew ? { id: 'MON' + String(st().dishes.length + 1).padStart(4, '0'), name: '', groups: {}, stores: [], priority: 'Trung bình', active: true } : S.dish(id);
   let lines = JSON.parse(JSON.stringify(st().recipes[d.id] || []));
+  const draft = S.isDraft(d.id);
   const end = S.lastSalesDate();
   const sold = S.salesIn('ALL', S.addDays(end, -13), end).filter((s) => s.dishId === d.id);
   const qty = sold.reduce((a, s) => a + s.qty, 0), rev = sold.reduce((a, s) => a + (s.revenueNet || 0), 0);
@@ -566,8 +569,10 @@ function dishDrawer(id) {
     </div>
     ${!isNew ? `<p class="small" style="margin-top:12px">14 ngày: ${qty} phần · ${money(rev)}${qty ? ` · giá bán TB ${nf(rev / qty)} zł` : ''}</p>` : ''}
     <h3 style="margin-top:18px">Công thức / định lượng 1 phần</h3>
+    ${draft ? '<p class="small" style="margin:0 0 8px"><span class="pill warn">Nháp</span> Định lượng ước tính theo tên món, bếp chưa kiểm tra. Sửa cho đúng rồi đánh dấu ô bên dưới.</p>' : ''}
     <div id="lines"></div>
     <div class="row" style="margin-top:10px"><button class="btn small" id="add-line">+ Thêm nguyên liệu</button><span class="spacer"></span><span class="strong" id="cost"></span></div>
+    ${draft ? '<label class="row small" style="gap:8px;margin-top:14px"><input type="checkbox" id="d-checked"> Bếp đã kiểm tra công thức này</label>' : ''}
     <div class="row end" style="margin-top:22px">${!isNew && lines.length ? '<button class="btn danger" id="del-recipe">Xóa công thức</button>' : ''}<button class="btn primary" id="save-dish">Lưu</button></div>`, (el, close) => {
     const draw = () => {
       el.querySelector('#lines').innerHTML = lines.length ? `<table><thead><tr><th>Nguyên liệu</th><th class="num">Định lượng</th><th class="num">Hao hụt %</th><th class="num">Giá vốn</th><th></th></tr></thead><tbody>${lines.map((l, i) => { const c = S.unitCost(l.ingredientId); return `<tr><td><select class="inp" data-l="${i}" data-k="ingredientId" style="max-width:220px">${ingOptions(l.ingredientId)}</select></td><td class="num"><input class="inp" type="number" step="any" data-l="${i}" data-k="qty" value="${l.qty}" style="width:80px"> <span class="small">${esc(S.ing(l.ingredientId)?.unit)}</span></td><td class="num"><input class="inp" type="number" step="any" data-l="${i}" data-k="wastePct" value="${S.round(l.waste * 100, 1)}" style="width:64px"></td><td class="num small">${c == null ? '—' : nf(c * l.qty * (1 + l.waste)) + ' zł'}</td><td><button class="btn small ghost" data-rm="${i}">✕</button></td></tr>`; }).join('')}</tbody></table>` : '<div class="empty" style="padding:16px">Chưa có nguyên liệu. Thêm định lượng thật từ bếp.</div>';
@@ -592,7 +597,8 @@ function dishDrawer(id) {
       d.name = name; d.priority = el.querySelector('#d-prio').value;
       d.stores = [...el.querySelectorAll('[data-store]')].filter((c) => c.checked).map((c) => c.dataset.store);
       if (isNew) st().dishes.push(d);
-      const clean = lines.filter((l) => l.qty > 0);
+      const keepDraft = draft && !el.querySelector('#d-checked').checked;
+      const clean = lines.filter((l) => l.qty > 0).map(({ draft: _, ...l }) => (keepDraft ? { ...l, draft: true } : l));
       if (clean.length) st().recipes[d.id] = clean; else delete st().recipes[d.id];
       S.save(); close(); toast('Đã lưu ' + d.name);
     };
@@ -611,20 +617,24 @@ views['cong-thuc'] = () => {
   // restaurants are imported on different days, so the 14 days end at this restaurant's own last sale
   const end = st().sales.reduce((m, s) => ((L === 'ALL' || s.locationId === L) && s.date > m ? s.date : m), '') || S.lastSalesDate();
   const sold = soldByDish(L, S.addDays(end, -13), end);
-  const withAll = Object.keys(st().recipes).map((id) => S.dish(id)).filter((d) => d && here(d));
+  const onlyDraft = sessionStorage.recipeDraft === '1';
+  const bySold = (a, b) => (sold.get(b.id)?.qty || 0) - (sold.get(a.id)?.qty || 0);
+  const haveAll = Object.keys(st().recipes).map((id) => S.dish(id)).filter((d) => d && here(d)).sort(bySold);
+  const drafts = haveAll.filter((d) => S.isDraft(d.id)).length;
+  const withAll = onlyDraft ? haveAll.filter((d) => S.isDraft(d.id)) : haveAll;
   const withR = withAll.filter(hit);
   const prioRank = { Cao: 0, 'Trung bình': 1, Thấp: 2 };
   const todoAll = st().dishes.filter((d) => d.active && here(d) && !st().recipes[d.id]).sort((a, b) => (sold.get(b.id)?.qty || 0) - (sold.get(a.id)?.qty || 0) || (prioRank[a.priority] ?? 1) - (prioRank[b.priority] ?? 1));
   const todo = todoAll.filter(hit);
-  const perStore = S.stores().filter((s) => L === 'ALL' || s.id === L).map((s) => { const all = st().dishes.filter((d) => d.stores.includes(s.id)); const has = all.filter((d) => st().recipes[d.id]).length; return { s, all: all.length, has }; });
+  const perStore = S.stores().filter((s) => L === 'ALL' || s.id === L).map((s) => { const all = st().dishes.filter((d) => d.stores.includes(s.id)); const has = all.filter((d) => st().recipes[d.id]).length; return { s, all: all.length, has, draft: all.filter((d) => S.isDraft(d.id)).length }; });
   return `${demoNotice()}<div class="page-head"><div><div class="eyebrow">Công thức · ${esc(L === 'ALL' ? 'Tất cả cửa hàng' : locName(L))}</div><h1>Định lượng &amp; giá vốn<span class="dot">.</span></h1><p class="sub">Mỗi món bán ra trừ nguyên liệu theo định lượng × (1 + hao hụt). Món chưa có công thức thì không trừ kho.</p></div></div>
   <div class="tabs no-print" style="margin-bottom:18px">${[['ALL', 'Tất cả'], ...S.stores().map((s) => [s.id, s.name])].map(([id, t]) => `<button type="button" class="tab ${id === L ? 'active' : ''}" data-recloc="${id}" aria-pressed="${id === L}">${esc(t)}</button>`).join('')}
     <input class="inp" id="recipe-q" type="search" aria-label="Tìm món" placeholder="Tìm tên món hoặc mã" value="${esc(q)}" style="flex:1 1 220px;max-width:340px"></div>
-  <div id="recipe-results"><div class="grid g3">${perStore.map((p) => `<div class="card kpi"><div class="label">${esc(p.s.name)}</div><div class="value" style="color:${COLORS[p.s.id]}">${p.has} / ${p.all}</div><div class="meta">món có công thức<div class="bar" style="margin-top:8px"><span style="width:${p.all ? (p.has / p.all) * 100 : 0}%;background:${COLORS[p.s.id]}"></span></div></div></div>`).join('')}</div>
+  <div id="recipe-results"><div class="grid g3">${perStore.map((p) => `<div class="card kpi"><div class="label">${esc(p.s.name)}</div><div class="value" style="color:${COLORS[p.s.id]}">${p.has} / ${p.all}</div><div class="meta">món có công thức${p.draft ? ` · ${p.draft} là nháp` : ''}<div class="bar" style="margin-top:8px"><span style="width:${p.all ? (p.has / p.all) * 100 : 0}%;background:${COLORS[p.s.id]}"></span></div></div></div>`).join('')}</div>
   <div class="grid g2" style="margin-top:18px">
-    <div class="card"><h2>Món đã có công thức (${count(withR, withAll)})</h2><div class="small" style="margin-bottom:8px">Định lượng trong file Excel đang là số ví dụ, cần bếp kiểm tra lại</div>
+    <div class="card"><h2>Món đã có công thức (${count(withR, withAll)})</h2><div class="row small" style="margin-bottom:8px;gap:10px"><span style="flex:1 1 220px">${drafts ? `${drafts} công thức nháp là số ước tính, cần bếp kiểm tra. Món bán nhiều xếp trước.` : 'Món bán nhiều xếp trước.'}</span>${drafts || onlyDraft ? `<label class="row" style="gap:6px"><input type="checkbox" id="recipe-draft" ${onlyDraft ? 'checked' : ''}> Chỉ hiện nháp</label>` : ''}</div>
       <div class="table-wrap"><table><thead><tr><th>Món</th><th>Nguyên liệu</th><th class="num">Giá vốn</th></tr></thead><tbody>
-      ${withR.map((d) => { const pc = S.portionCost(d.id); return `<tr class="clickable" data-dish="${d.id}"><td class="strong">${esc(d.name)}<div class="small">${d.stores.join(', ')}</div></td><td class="small">${st().recipes[d.id].map((l) => `${esc(S.ing(l.ingredientId)?.name)} ${nf(l.qty, 3)}${esc(S.ing(l.ingredientId)?.unit)}`).join(' · ')}</td><td class="num">${pc == null ? '—' : nf(pc) + ' zł'}</td></tr>`; }).join('') || `<tr><td colspan="3">${words.length ? none : '<div class="empty">Chưa có món nào có công thức.</div>'}</td></tr>`}
+      ${withR.map((d) => { const pc = S.portionCost(d.id); return `<tr class="clickable" data-dish="${d.id}"><td class="strong">${esc(d.name)}${S.isDraft(d.id) ? ' <span class="pill warn">Nháp</span>' : ''}<div class="small">${d.stores.join(', ')}</div></td><td class="small">${st().recipes[d.id].map((l) => `${esc(S.ing(l.ingredientId)?.name)} ${nf(l.qty, 3)}${esc(S.ing(l.ingredientId)?.unit)}`).join(' · ')}</td><td class="num">${pc == null ? '—' : nf(pc) + ' zł'}</td></tr>`; }).join('') || `<tr><td colspan="3">${words.length ? none : `<div class="empty">${onlyDraft ? 'Không còn công thức nháp.' : 'Chưa có món nào có công thức.'}</div>`}</td></tr>`}
       </tbody></table></div></div>
     <div class="card"><h2>Cần tạo công thức (${count(todo, todoAll)})</h2><div class="small" style="margin-bottom:8px">Xếp theo số phần bán 14 ngày đến ${fmtDate(end)}, rồi theo mức ưu tiên</div>
       ${todo.map((d) => `<div class="list-row"><div style="flex:1"><div class="strong">${esc(d.name)}</div><div class="small">${d.stores.join(', ')} · ${esc(S.dishGroup(d, L === 'ALL' ? null : L))}</div></div><span class="mono small">${sold.get(d.id)?.qty || 0} phần</span><button class="btn small" data-dish="${d.id}">Tạo</button></div>`).join('') || (words.length ? none : '<div class="empty">Tất cả món đã có công thức.</div>')}
@@ -778,7 +788,7 @@ MUA['de-xuat'] = () => {
       <label class="field">Giao đến<select id="buy-loc">${locOptions(dest)}</select></label>
       <div class="field">Ước tính tổng<span class="strong" style="font-size:20px;color:var(--ink)">${money(total)}</span></div>
     </div>
-    <p class="small" style="margin-top:10px">Cần mua = dùng/ngày (cả 3 cửa hàng) × (${p.days} + ${p.safety} ngày) − tồn hiện có ở mọi nơi − hàng đang đặt. Nếu nguyên liệu có “tồn tối thiểu”, luôn mua đủ mức đó. Làm tròn theo đơn vị mua (thùng, bao…).</p></div>
+    <p class="small" style="margin-top:10px">Cần mua = dùng/ngày (cả 3 cửa hàng) × (${p.days} + ${p.safety} ngày) − tồn hiện có ở mọi nơi − hàng đang đặt. Nếu nguyên liệu có “tồn tối thiểu”, luôn mua đủ mức đó. Làm tròn theo đơn vị mua (thùng, bao…).</p>${Object.keys(st().recipes).some(S.isDraft) ? '<p class="small"><span class="pill warn">Ước tính</span> Một phần số lượng dựa trên công thức nháp chưa được bếp kiểm tra. Xem lại trước khi đặt hàng.</p>' : ''}</div>
   ${[...bySup.entries()].map(([sid, lines]) => {
     const s = S.supplier(sid);
     const sum = lines.reduce((a, l) => a + l.buyQty * l.buy.factor * (S.unitCost(l.i.id) || 0), 0);
@@ -1643,6 +1653,7 @@ function bindView(name, sub) {
   on('#s-to', 'change', (e) => { sessionStorage.salesTo = e.target.value; render(); });
   on('#stock-q', 'input', debounce((e) => { sessionStorage.stockQ = e.target.value; render(); $('#stock-q').focus(); $('#stock-q').setSelectionRange(99, 99); }));
   on('#menu-q', 'input', debounce((e) => { sessionStorage.menuQ = e.target.value; sessionStorage.menuPage = 0; render(); $('#menu-q').focus(); $('#menu-q').setSelectionRange(99, 99); }));
+  on('#recipe-results', 'change', (e) => { if (e.target.id !== 'recipe-draft') return; sessionStorage.recipeDraft = e.target.checked ? '1' : ''; render(); });
   // only the lists are redrawn, so the box keeps its focus and Vietnamese (Telex) typing isn't interrupted
   on('#recipe-q', 'input', debounce((e) => {
     sessionStorage.recipeQ = e.target.value;
