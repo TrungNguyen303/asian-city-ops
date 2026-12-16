@@ -155,16 +155,18 @@ async function fetchAll(c) {
 }
 let synced = {}; // collection -> Map(key -> JSON of row) as last seen in the database
 
+// Reading does not touch `synced`: the caller calls commit() only when it really adopts the new state.
+// (Otherwise an old state would be compared with new rows, look like local edits, and overwrite other people's changes.)
 export async function loadAll() {
-  const state = {};
+  const state = {}, fresh = {};
   await Promise.all(Object.entries(COLLECTIONS).map(async ([name, c]) => {
     const rows = await fetchAll(c);
-    synced[name] = new Map(rows.map((r) => { const t = toRow(c, fromRow(c, r)); return [keyOf(c, t), JSON.stringify(t)]; }));
+    fresh[name] = new Map(rows.map((r) => { const t = toRow(c, fromRow(c, r)); return [keyOf(c, t), JSON.stringify(t)]; }));
     if (c.dict) state[name] = Object.fromEntries(rows.map((r) => [r.dish_id, r.lines]));
     else if (c.strings) state[name] = rows.map((r) => r.ksef_number);
     else state[name] = rows.map((r) => fromRow(c, r));
   }));
-  return state;
+  return { state, commit: () => { synced = fresh; } };
 }
 export async function membership() {
   const email = user()?.email?.toLowerCase();

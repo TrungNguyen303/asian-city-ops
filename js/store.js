@@ -1,7 +1,7 @@
 // Data layer: one state object, saved to localStorage. Every screen reads through these helpers,
 // so swapping localStorage for a real backend (Supabase/Postgres) later only touches this file.
-import { SEED } from './seed.js?v=49bd497cb6';
-import * as C from './cloud.js?v=49bd497cb6';
+import { SEED } from './seed.js?v=72cf614f04';
+import * as C from './cloud.js?v=72cf614f04';
 
 const KEY = 'asian-city-ops/v1';
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -52,11 +52,13 @@ function migrate(s) {
 // ---------- saving ----------
 // demo: whole state in localStorage. cloud: changed rows are sent to Supabase shortly after each change.
 export const sync = { status: 'ok', error: '' }; // ok | saving | error
+let edits = 0; // counts local changes, to notice one made while data is being loaded
 let syncListeners = [], timer = null, running = null;
 export const onSync = (f) => syncListeners.push(f);
 const setSync = (status, error = '') => { Object.assign(sync, { status, error }); syncListeners.forEach((f) => f()); };
 function scheduleSync(delay = 400) {
   if (mode !== 'cloud') return;
+  edits++;
   setSync('saving');
   clearTimeout(timer);
   timer = setTimeout(flush, delay);
@@ -259,7 +261,8 @@ export async function startCloud(onProgress = () => {}) {
   me = await C.membership();
   if (!me || !me.active) return 'not-member';
   onProgress('Đang tải dữ liệu…');
-  const s = await C.loadAll();
+  const { state: s, commit } = await C.loadAll();
+  commit();
   if (!s.locations.length) {
     if (me.role !== 'admin' || !hasSeed) return 'empty';
     // First start: upload the catalog from the Excel file (no sample sales).
@@ -275,8 +278,10 @@ export async function startCloud(onProgress = () => {}) {
 // Pick up other people's changes (only when nothing of ours is waiting to be saved).
 export async function reloadCloud() {
   if (mode !== 'cloud' || unsaved()) return false;
-  const s = await C.loadAll();
-  if (unsaved()) return false;
+  const before = edits;
+  const { state: s, commit } = await C.loadAll();
+  if (edits !== before || unsaved()) return false;
+  commit();
   state = migrate({ ...s, ui: state.ui });
   listeners.forEach((f) => f());
   return true;
