@@ -53,6 +53,7 @@ h3 { font-size: 15px; margin: 0; }
 /* ---------- surfaces ---------- */
 .card { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: 22px; }
 .card + .card, .grid + .card, .card + .grid, .tabs + .card, .notice + .grid, .notice + .card { margin-top: 18px; }
+.grid > .card + .card { margin-top: 0; } /* side by side or stacked, the grid gap already spaces them */
 .grid { display: grid; gap: 18px; }
 .g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
