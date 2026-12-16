@@ -1,5 +1,5 @@
-import * as S from './store.js?v=7c58c41448';
-import * as SC from './scanner.js?v=7c58c41448';
+import * as S from './store.js?v=c5a0afc777';
+import * as SC from './scanner.js?v=c5a0afc777';
 
 const st = () => S.state; // state can be replaced (reset/import), always read through st()
 
@@ -525,19 +525,20 @@ KHO['doi-chieu'] = () => {
 // ----- Menu -----
 views['thuc-don'] = () => {
   const L = curLoc();
-  const q = (sessionStorage.menuQ || '').toLowerCase();
+  const words = S.normName(sessionStorage.menuQ || '').split(' ').filter(Boolean);
   const rf = sessionStorage.menuRecipe || 'all';
-  const grp = sessionStorage.menuGroup || '';
-  const page = +(sessionStorage.menuPage || 0);
   const end = S.lastSalesDate();
   const sold = soldByDish(L === 'KHO' ? 'ALL' : L, S.addDays(end, -13), end);
   const inLoc = st().dishes.filter((d) => L === 'ALL' || L === 'KHO' || d.stores.includes(L));
   const groups = [...new Set(inLoc.map((d) => S.dishGroup(d, L.startsWith('CH') ? L : null)))].sort();
-  let list = inLoc.filter((d) => (!q || d.name.toLowerCase().includes(q) || d.id.toLowerCase().includes(q))
+  // a group picked at another restaurant may not exist here: show every group instead of an empty list
+  const grp = groups.includes(sessionStorage.menuGroup) ? sessionStorage.menuGroup : '';
+  let list = inLoc.filter((d) => words.every((w) => S.normName(d.name + ' ' + d.id).includes(w))
     && (rf === 'all' || (rf === 'yes') === !!st().recipes[d.id])
     && (!grp || S.dishGroup(d, L.startsWith('CH') ? L : null) === grp));
   list.sort((a, b) => (sold.get(b.id)?.qty || 0) - (sold.get(a.id)?.qty || 0) || a.id.localeCompare(b.id));
   const PER = 50, pages = Math.ceil(list.length / PER);
+  const page = Math.max(0, Math.min(+(sessionStorage.menuPage || 0), pages - 1)); // the list may have become shorter
   return `${demoNotice()}<div class="page-head"><div><div class="eyebrow">Thực đơn · ${esc(locName(L))}</div><h1>Danh mục món<span class="dot">.</span></h1><p class="sub">${st().dishes.length} món từ thực đơn Dotykačka của 3 cửa hàng. Giữ tên món đúng như trên máy POS để khớp doanh số.</p></div>
     <button class="btn primary" data-act="new-dish">Thêm món</button></div>
   <div class="card"><div class="row" style="margin-bottom:14px">
@@ -546,7 +547,7 @@ views['thuc-don'] = () => {
     <select class="inp" id="menu-recipe"><option value="all">Mọi trạng thái công thức</option><option value="yes" ${rf === 'yes' ? 'selected' : ''}>Có công thức</option><option value="no" ${rf === 'no' ? 'selected' : ''}>Chưa có công thức</option></select>
     <span class="spacer"></span><span class="small">${list.length} món</span></div>
     <div class="table-wrap"><table><thead><tr><th>Mã</th><th>Tên món</th><th>Nhóm</th><th>Bán ở</th><th class="num">Bán 14 ngày</th><th>Công thức</th><th>Ưu tiên</th></tr></thead><tbody>
-    ${list.slice(page * PER, page * PER + PER).map((d) => `<tr class="clickable" data-dish="${d.id}"><td class="small">${d.id}</td><td class="strong">${esc(d.name)}</td><td class="small">${esc(S.dishGroup(d, L.startsWith('CH') ? L : null))}</td><td>${d.stores.map((s) => `<span class="pill store">${s}</span>`).join(' ')}</td><td class="num">${sold.get(d.id)?.qty || '—'}</td><td>${st().recipes[d.id] ? `<span class="pill ok">${st().recipes[d.id].length} NL</span>` : '<span class="pill warn">Chưa có</span>'}</td><td class="small">${esc(d.priority)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Không có món phù hợp.</td></tr>'}
+    ${list.slice(page * PER, page * PER + PER).map((d) => `<tr class="clickable" data-dish="${d.id}"><td class="small">${d.id}</td><td class="strong">${esc(d.name)}</td><td class="small">${esc(S.dishGroup(d, L.startsWith('CH') ? L : null))}</td><td>${d.stores.map((s) => `<span class="pill store">${s}</span>`).join(' ')}</td><td class="num">${sold.get(d.id)?.qty || '—'}</td><td>${st().recipes[d.id] ? `<span class="pill ok">${st().recipes[d.id].length} NL</span>` : '<span class="pill warn">Chưa có</span>'}</td><td class="small">${esc(d.priority)}</td></tr>`).join('') || `<tr><td colspan="7"><div class="empty">Không có món nào khớp bộ lọc.<br><button class="btn small" data-act="menu-clear" style="margin-top:10px">Xóa bộ lọc</button></div></td></tr>`}
     </tbody></table></div>
     ${pages > 1 ? `<div class="pager"><button class="btn small" data-page="${page - 1}" ${page <= 0 ? 'disabled' : ''}>←</button>Trang ${page + 1} / ${pages}<button class="btn small" data-page="${page + 1}" ${page >= pages - 1 ? 'disabled' : ''}>→</button></div>` : ''}
   </div>`;
@@ -1832,6 +1833,7 @@ document.addEventListener('click', (e) => {
   if (act === 'import-sales') importSalesDrawer();
   if (act === 'pos-setup') posSetupDrawer();
   if (act === 'dotypos') dotyposDrawer();
+  if (act === 'menu-clear') { for (const k of ['menuQ', 'menuGroup', 'menuRecipe', 'menuPage']) sessionStorage.removeItem(k); render(); }
   if (act === 'new-dish') dishDrawer(null);
   if (act === 'new-ing') ingDrawer(null);
   if (act === 'new-supplier') supDrawer(null);
