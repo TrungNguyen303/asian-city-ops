@@ -1,7 +1,7 @@
 // Data layer: one state object, saved to localStorage. Every screen reads through these helpers,
 // so swapping localStorage for a real backend (Supabase/Postgres) later only touches this file.
-import { SEED } from './seed.js?v=e123b94b9f';
-import * as C from './cloud.js?v=e123b94b9f';
+import { SEED } from './seed.js?v=7c58c41448';
+import * as C from './cloud.js?v=7c58c41448';
 
 const KEY = 'asian-city-ops/v1';
 const clone = (x) => JSON.parse(JSON.stringify(x));

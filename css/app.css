@@ -190,3 +190,8 @@ td input.inp { width: 110px; text-align: right; }
 .sync.saving { opacity: 1; }
 .sync.error { opacity: 1; background: #fdecea; color: var(--accent); border-radius: 12px; max-width: min(420px, calc(100vw - 28px)); }
 @media print { .sync { display: none; } }
+
+/* group headings inside the ingredient tables */
+.group-row th { position: static; background: #fff; color: var(--ink); font-size: 13px; padding-top: 16px; }
+#cat-results > p { margin: 0 0 12px; }
+@media (max-width: 760px) { #cat-results .tabs { flex-wrap: nowrap; overflow-x: auto; } #cat-results .tab { flex: none; } }

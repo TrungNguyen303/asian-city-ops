@@ -1,5 +1,5 @@
-import * as S from './store.js?v=e123b94b9f';
-import * as SC from './scanner.js?v=e123b94b9f';
+import * as S from './store.js?v=7c58c41448';
+import * as SC from './scanner.js?v=7c58c41448';
 
 const st = () => S.state; // state can be replaced (reset/import), always read through st()
 
@@ -338,7 +338,7 @@ KHO.ton = () => {
   const today = S.todayISO();
   const locs = L === 'ALL' ? st().locations.map((l) => l.id) : [L];
   const q = (sessionStorage.stockQ || '').toLowerCase();
-  const ings = st().ingredients.filter((i) => i.active && (!q || i.name.toLowerCase().includes(q) || i.group.toLowerCase().includes(q)));
+  const ings = st().ingredients.filter((i) => i.active && (!q || i.name.toLowerCase().includes(q) || i.group.toLowerCase().includes(q))).sort(byGroup);
   return `<div class="card"><div class="card-head"><div><h2>Tồn kho ước tính hôm nay</h2><div class="small">Tính từ lần kiểm kho / tồn đầu gần nhất và mọi nhập, chuyển, bán sau đó</div></div>
     <input class="inp" id="stock-q" placeholder="Tìm nguyên liệu hoặc nhóm" value="${esc(sessionStorage.stockQ || '')}" style="width:260px"></div>
     <div class="table-wrap"><table><thead><tr><th>Nguyên liệu</th><th>Nhóm</th><th>Đơn vị</th>${locs.map((l) => `<th class="num">${l}</th>`).join('')}${locs.length === 1 ? '<th>Mốc gần nhất</th><th class="num">Dùng / ngày</th><th>Đủ dùng</th>' : ''}</tr></thead><tbody>
@@ -356,7 +356,7 @@ KHO.ton = () => {
 };
 
 function ingOptions(sel) {
-  const groups = [...new Set(st().ingredients.map((i) => i.group))];
+  const groups = ingGroups();
   return groups.map((g) => `<optgroup label="${esc(g)}">${st().ingredients.filter((i) => i.group === g && i.active).map((i) => `<option value="${i.id}" ${i.id === sel ? 'selected' : ''}>${esc(i.name)} (${esc(i.unit)})</option>`).join('')}</optgroup>`).join('');
 }
 const locOptions = (sel, filter = () => true) => st().locations.filter(filter).map((l) => `<option value="${l.id}" ${l.id === sel ? 'selected' : ''}>${l.id} · ${esc(l.name)}</option>`).join('');
@@ -484,7 +484,7 @@ KHO.kiem = () => {
   const val = (id) => countVal(L, date, id);
   const draft = getDraft(L, date);
   // items scanned that the frequency filter would hide stay on the sheet
-  const ings = st().ingredients.filter((i) => i.active && (freq === 'all' || i.freq === freq || (draft[i.id] ?? '') !== ''));
+  const ings = st().ingredients.filter((i) => i.active && (freq === 'all' || i.freq === freq || (draft[i.id] ?? '') !== '')).sort(byGroup);
   return `<div class="card"><div class="card-head"><div><h2>Phiếu kiểm kho</h2><div class="small">Nhân viên chỉ điền số đếm được. Số dự kiến được ẩn để đếm khách quan.</div></div>
       <div class="row">${existing ? `<span class="pill ok">Đã lưu ${fmtDate(existing.date)} · ${esc(existing.by)}</span>` : ''}${Object.keys(draft).length ? '<span class="pill warn">Có số chưa lưu</span>' : ''}<button class="btn primary" data-act="scan-count">${CAM} Quét mã để đếm</button></div></div>
     <div class="form-grid">
@@ -642,24 +642,77 @@ views['cong-thuc'] = () => {
 };
 
 // ----- Catalog: ingredients & suppliers -----
+// Categories of the ingredient list: [name, groups in it]. The last part of each list is the older group names.
+const SECTIONS = [
+  ['Thịt & hải sản', ['Thịt bò & bê', 'Thịt heo', 'Gia cầm', 'Thịt khác', 'Xương & nước dùng', 'Cá & hải sản', 'Thịt', 'Hải sản', 'Nước dùng']],
+  ['Rau, củ & trái cây', ['Rau & nấm', 'Củ & quả nấu ăn', 'Rau thơm, hành & tỏi', 'Trái cây', 'Đồ muối chua', 'Rau', 'Rau quả']],
+  ['Mì, gạo & đồ khô', ['Mì, bún & miến', 'Gạo', 'Bột & bánh tráng', 'Đồ khô', 'Mì/Bún', 'Gạo/Cơm']],
+  ['Gia vị & nước sốt', ['Nước mắm, tương & dầu', 'Sốt & nước cốt', 'Gia vị khô', 'Gia vị', 'Sốt']],
+  ['Trứng, sữa & đậu', ['Trứng', 'Sữa, bơ & phô mai', 'Đậu phụ', 'Sữa & bơ', 'Đậu/Chay']],
+  ['Làm sẵn & đông lạnh', ['Nem, há cảo & bánh bao', 'Rau quả đông lạnh', 'Topping', 'Đông lạnh']],
+  ['Đồ uống', ['Trà & cà phê', 'Nước ngọt & nước suối', 'Nước ép & pha chế', 'Đồ uống']],
+  ['Bia & rượu', ['Bia', 'Rượu mạnh', 'Vang & rượu trái cây', 'Rượu & bia']],
+  ['Bao bì', ['Bao bì']],
+];
+const GROUP_POS = new Map(SECTIONS.flatMap(([, gs], a) => gs.map((g, b) => [g, a * 100 + b])));
+const groupPos = (g) => GROUP_POS.get(g) ?? 9999; // a group typed in by hand: at the end, under "Khác"
+const sectionOf = (g) => SECTIONS[Math.floor(groupPos(g) / 100)]?.[0] || 'Khác';
+const byGroup = (a, b) => groupPos(a.group) - groupPos(b.group) || a.group.localeCompare(b.group, 'vi');
+const ingGroups = () => [...new Set(st().ingredients.map((i) => i.group))].sort((a, b) => byGroup({ group: a }, { group: b }));
+const SUP_KINDS = ['Thực phẩm tươi', 'Đồ khô, gia vị & đông lạnh', 'Đồ uống', 'Bao bì', 'Khác'];
+const supKind = (s) => {
+  const g = (s.group || '').toLowerCase();
+  if (!g) return 'Khác';
+  if (/bao bì/.test(g)) return 'Bao bì';
+  if (/uống|rượu|bia|trà|cà phê/.test(g)) return 'Đồ uống';
+  if (/khô|gia vị|đông lạnh/.test(g)) return SUP_KINDS[1];
+  return /thịt|gia cầm|hải sản|cá|rau|trái cây/.test(g) && !/há cảo/.test(g) ? SUP_KINDS[0] : SUP_KINDS[1];
+};
+
 views['danh-muc'] = () => {
-  const ings = st().ingredients;
+  const tab = sessionStorage.catTab === 'ncc' ? 'ncc' : 'nl';
+  const q = sessionStorage.catQ || '', words = S.normName(q).split(' ').filter(Boolean);
+  const hit = (...t) => { const n = S.normName(t.join(' ')); return words.every((w) => n.includes(w)); };
+  const none = `<div class="empty">Không tìm thấy “${esc(q)}”.</div>`;
+  let body;
+  if (tab === 'nl') {
+    const found = st().ingredients.filter((i) => hit(i.id, i.name, i.group)).sort(byGroup);
+    const names = [...SECTIONS.map(([n]) => n), 'Khác'].filter((n) => st().ingredients.some((i) => sectionOf(i.group) === n));
+    const sec = names.includes(sessionStorage.catSec) ? sessionStorage.catSec : '';
+    const tabs = `<div class="tabs"><button class="tab ${sec ? '' : 'active'}" data-catsec="">Tất cả (${found.length})</button>${names.map((n) => `<button class="tab ${n === sec ? 'active' : ''}" data-catsec="${esc(n)}">${esc(n)} (${found.filter((i) => sectionOf(i.group) === n).length})</button>`).join('')}</div>`;
+    body = tabs + (names.filter((n) => !sec || n === sec).map((n) => {
+      const ings = found.filter((i) => sectionOf(i.group) === n);
+      if (!ings.length) return '';
+      return `<div class="card"><h2>${esc(n)} (${ings.length})</h2>
+    <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Mã</th><th>Tên</th><th>ĐV chuẩn</th><th>Tần suất kiểm</th><th class="num">Ngưỡng</th><th class="num">Giá TB</th><th>Nhà cung cấp</th><th>Ghi chú</th></tr></thead><tbody>
+    ${ings.map((i, k) => `${i.group !== ings[k - 1]?.group ? `<tr class="group-row"><th colspan="8" scope="colgroup">${esc(i.group)} <span class="small">(${ings.filter((x) => x.group === i.group).length})</span></th></tr>` : ''}<tr class="clickable" data-ing="${i.id}"><td class="small">${i.id}</td><td class="strong">${esc(i.name)}${i.active ? '' : ' <span class="pill">Ngừng</span>'}</td><td>${esc(i.unit)}</td><td class="small">${esc(i.freq)}</td><td class="num">${nf(i.threshold)}</td><td class="num">${S.unitCost(i.id) == null ? '—' : nf(S.unitCost(i.id)) + ' zł'}</td><td class="small">${esc(S.supplier(mainSupplier(i))?.name || '—')}</td><td class="small">${esc(i.note)}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+    }).join('') || `<div class="card">${none}</div>`);
+  } else {
+    const items = new Map();
+    for (const i of st().ingredients) { const id = mainSupplier(i); if (!items.has(id)) items.set(id, []); items.get(id).push(i); }
+    const found = st().suppliers.filter((s) => hit(s.id, s.name, s.group, s.contact));
+    body = SUP_KINDS.map((n) => {
+      const sups = found.filter((s) => supKind(s) === n);
+      if (!sups.length) return '';
+      return `<div class="card"><h2>${esc(n)} (${sups.length})</h2>
+    <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Mã</th><th>Tên</th><th>Nhóm hàng</th><th>Liên hệ</th><th>Điện thoại</th><th>Email</th><th>Mặt hàng</th></tr></thead><tbody>
+    ${sups.map((s) => { const own = (items.get(s.id) || []).slice().sort(byGroup), gs = [...new Set(own.map((i) => i.group))]; return `<tr class="clickable" data-sup="${s.id}"><td class="small">${s.id}</td><td class="strong">${esc(s.name)}</td><td class="small">${esc(s.group)}</td><td>${esc(s.contact)}</td><td>${esc(s.phone)}</td><td>${esc(s.email)}</td><td class="small">${own.length ? `<b>${own.length}</b> · ${esc(gs.join(', '))}` : '—'}</td></tr>`; }).join('')}
+    </tbody></table></div></div>`;
+    }).join('') || `<div class="card">${none}</div>`;
+    body = `<p class="small">Bấm vào dòng để điền tên thật, người liên hệ, điện thoại và xem các mặt hàng.</p>` + body;
+  }
   return `<div class="page-head"><div><div class="eyebrow">Danh mục</div><h1>Nguyên liệu &amp; nhà cung cấp<span class="dot">.</span></h1><p class="sub">Danh sách chuẩn dùng cho nhập hàng, kiểm kho và công thức. Ngưỡng chênh lệch quyết định khi nào một dòng bị đánh dấu KIỂM TRA.</p></div>
     <div class="row"><a class="btn" href="#/nhan-qr">In nhãn QR cho kệ</a><button class="btn" data-act="new-supplier">Thêm nhà cung cấp</button><button class="btn primary" data-act="new-ing">Thêm nguyên liệu</button></div></div>
-  <div class="card"><h2>Nguyên liệu (${ings.length})</h2>
-    <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Mã</th><th>Tên</th><th>Nhóm</th><th>ĐV chuẩn</th><th>Tần suất kiểm</th><th class="num">Ngưỡng</th><th class="num">Giá TB</th><th class="num">Mã vạch</th><th>Ghi chú</th></tr></thead><tbody>
-    ${ings.map((i) => `<tr class="clickable" data-ing="${i.id}"><td class="small">${i.id}</td><td class="strong">${esc(i.name)}${i.active ? '' : ' <span class="pill">Ngừng</span>'}</td><td class="small">${esc(i.group)}</td><td>${esc(i.unit)}</td><td class="small">${esc(i.freq)}</td><td class="num">${nf(i.threshold)}</td><td class="num">${S.unitCost(i.id) == null ? '—' : nf(S.unitCost(i.id)) + ' zł'}</td><td class="num">${st().barcodes.filter((b) => b.ingredientId === i.id).length || '—'}</td><td class="small">${esc(i.note)}</td></tr>`).join('')}
-    </tbody></table></div></div>
-  <div class="card"><h2>Nhà cung cấp (${st().suppliers.length})</h2><div class="small">Trong file Excel đang là tên mẫu. Bấm vào dòng để điền tên thật, người liên hệ, điện thoại.</div>
-    <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Mã</th><th>Tên</th><th>Nhóm hàng</th><th>Liên hệ</th><th>Điện thoại</th><th>Email</th><th>Mặt hàng</th></tr></thead><tbody>
-    ${st().suppliers.map((s) => `<tr class="clickable" data-sup="${s.id}"><td class="small">${s.id}</td><td class="strong">${esc(s.name)}</td><td class="small">${esc(s.group)}</td><td>${esc(s.contact)}</td><td>${esc(s.phone)}</td><td>${esc(s.email)}</td><td class="small">${st().supplierItems.filter((x) => x.supplierId === s.id).map((x) => `${esc(S.ing(x.ingredientId)?.name)}${x.factor !== 1 ? ` (1 ${esc(x.buyUnit)} = ${nf(x.factor)} ${esc(S.ing(x.ingredientId)?.unit)})` : ''}`).join(', ') || '—'}</td></tr>`).join('')}
-    </tbody></table></div></div>`;
+  <div class="row" style="margin-bottom:12px"><div class="row" style="gap:8px"><button class="btn ${tab === 'nl' ? 'primary' : ''}" aria-pressed="${tab === 'nl'}" data-cattab="nl">Nguyên liệu (${st().ingredients.length})</button><button class="btn ${tab === 'ncc' ? 'primary' : ''}" aria-pressed="${tab === 'ncc'}" data-cattab="ncc">Nhà cung cấp (${st().suppliers.length})</button></div>
+    <input class="inp" id="cat-q" type="search" aria-label="Tìm trong danh mục" placeholder="${tab === 'nl' ? 'Tìm nguyên liệu, nhóm hoặc mã' : 'Tìm nhà cung cấp, nhóm hàng hoặc mã'}" value="${esc(q)}" style="flex:1 1 220px;max-width:340px"></div>
+  <div id="cat-results">${body}</div>`;
 };
 
 function ingDrawer(id) {
   const isNew = !id;
   const i = isNew ? { id: 'NL' + String(st().ingredients.length + 1).padStart(3, '0'), name: '', group: '', unit: 'kg', freq: 'Hàng ngày', threshold: 0.5, active: true, note: '' } : { ...S.ing(id) };
-  const groups = [...new Set(st().ingredients.map((x) => x.group))];
+  const groups = ingGroups();
   drawer(`<div class="eyebrow">${i.id}</div><h2>${isNew ? 'Nguyên liệu mới' : esc(i.name)}</h2>
     <div class="form-grid" style="margin-top:14px">
       <label class="field" style="grid-column:1/-1">Tên<input id="i-name" value="${esc(i.name)}"></label>
@@ -690,11 +743,18 @@ function ingDrawer(id) {
     };
   });
 }
+function supplierItemsHtml(id) {
+  const own = st().ingredients.filter((i) => mainSupplier(i) === id).sort(byGroup);
+  if (!own.length) return '<p class="small" style="margin-top:16px">Chưa có nguyên liệu nào lấy nhà cung cấp này làm nhà cung cấp chính.</p>';
+  const item = (i) => { const x = st().supplierItems.find((y) => y.supplierId === id && y.ingredientId === i.id); return esc(i.name) + (x && x.factor !== 1 ? ` (1 ${esc(x.buyUnit)} = ${nf(x.factor)} ${esc(i.unit)})` : ''); };
+  return `<h3 style="margin-top:20px">Mặt hàng (${own.length})</h3>${[...new Set(own.map((i) => i.group))].map((g) => `<div class="list-row"><div><div class="strong">${esc(g)}</div><div class="small">${own.filter((i) => i.group === g).map(item).join(', ')}</div></div></div>`).join('')}`;
+}
 function supDrawer(id) {
   const isNew = !id;
   const s = isNew ? { id: 'NCC' + String(st().suppliers.length + 1).padStart(3, '0'), name: '', group: '', contact: '', phone: '', email: '', note: '' } : { ...S.supplier(id) };
   drawer(`<div class="eyebrow">${s.id}</div><h2>${isNew ? 'Nhà cung cấp mới' : esc(s.name)}</h2>
     <div class="form-grid" style="margin-top:14px">${[['name', 'Tên'], ['nip', 'NIP'], ['group', 'Nhóm hàng'], ['contact', 'Người liên hệ'], ['phone', 'Điện thoại'], ['email', 'Email'], ['note', 'Ghi chú giao hàng']].map(([k, t]) => `<label class="field">${t}<input data-k="${k}" value="${esc(s[k])}"></label>`).join('')}</div>
+    ${isNew ? '' : supplierItemsHtml(id)}
     <div class="row end" style="margin-top:18px"><button class="btn primary" id="save">Lưu</button></div>`, (el, close) => {
     el.querySelector('#save').onclick = () => {
       el.querySelectorAll('[data-k]').forEach((x) => (s[x.dataset.k] = x.value.trim()));
@@ -706,13 +766,14 @@ function supDrawer(id) {
 }
 
 // ----- Purchasing: shopping list, store top-ups, orders -----
-const GROUP_SUPPLIER = { 'Thịt': 'NCC001', 'Hải sản': 'NCC002', 'Rau': 'NCC003', 'Rau quả': 'NCC003', 'Mì/Bún': 'NCC004', 'Gạo/Cơm': 'NCC004', 'Đồ uống': 'NCC006', 'Bao bì': 'NCC008' };
+const GROUP_SUPPLIER = { 'Cá & hải sản': 'NCC002', 'Hải sản': 'NCC002', 'Nước dùng': 'NCC005', 'Đồ muối chua': 'NCC005', 'Mì, bún & miến': 'NCC004', 'Gạo': 'NCC004', 'Mì/Bún': 'NCC004', 'Gạo/Cơm': 'NCC004' };
+const SECTION_SUPPLIER = { 'Thịt & hải sản': 'NCC001', 'Rau, củ & trái cây': 'NCC003', 'Làm sẵn & đông lạnh': 'NCC009', 'Đồ uống': 'NCC006', 'Bia & rượu': 'NCC007', 'Bao bì': 'NCC008' };
 function mainSupplier(i) {
   if (i.supplierId && S.supplier(i.supplierId)) return i.supplierId;
   const si = st().supplierItems.find((x) => x.ingredientId === i.id);
   if (si && S.supplier(si.supplierId)) return si.supplierId;
   if (/rượu|cồn/i.test(i.name)) return 'NCC007';
-  return GROUP_SUPPLIER[i.group] || 'NCC005';
+  return GROUP_SUPPLIER[i.group] || SECTION_SUPPLIER[sectionOf(i.group)] || 'NCC005';
 }
 function buyInfo(ingId, supId) {
   const si = st().supplierItems.find((x) => x.ingredientId === ingId && x.supplierId === supId) || st().supplierItems.find((x) => x.ingredientId === ingId);
@@ -1499,8 +1560,8 @@ function posSetupDrawer() {
 // ----- Shelf QR labels -----
 views['nhan-qr'] = () => {
   const grp = sessionStorage.qrGroup || '';
-  const groups = [...new Set(st().ingredients.map((i) => i.group))];
-  const ings = st().ingredients.filter((i) => i.active && (!grp || i.group === grp));
+  const groups = ingGroups();
+  const ings = st().ingredients.filter((i) => i.active && (!grp || i.group === grp)).sort(byGroup);
   return `<div class="page-head no-print"><div><div class="eyebrow">Danh mục · Nhãn kệ</div><h1>Nhãn QR cho kệ &amp; thùng<span class="dot">.</span></h1><p class="sub">Dán lên kệ, thùng, hộp trong tủ lạnh cho hàng không có mã vạch (thịt, cá, rau, nước dùng, sốt). Quét nhãn rồi nhập số đếm được.</p></div>
     <div class="row"><select class="inp" id="qr-group"><option value="">Tất cả nhóm</option>${groups.map((g) => `<option ${g === grp ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select><button class="btn primary" onclick="print()">In ${ings.length} nhãn</button></div></div>
   <div class="label-sheet">${ings.map((i) => `<div class="qr-label"><div data-qr="${SC.SHELF_PREFIX}${i.id}" class="qr-box"></div><div><div class="strong">${esc(i.name)}</div><div class="small">${esc(i.group)} · đếm theo ${esc(i.unit)}</div><div class="small mono">${i.id}</div></div></div>`).join('')}</div>`;
@@ -1655,6 +1716,13 @@ function bindView(name, sub) {
   on('#menu-q', 'input', debounce((e) => { sessionStorage.menuQ = e.target.value; sessionStorage.menuPage = 0; render(); $('#menu-q').focus(); $('#menu-q').setSelectionRange(99, 99); }));
   on('#recipe-results', 'change', (e) => { if (e.target.id !== 'recipe-draft') return; sessionStorage.recipeDraft = e.target.checked ? '1' : ''; render(); });
   // only the lists are redrawn, so the box keeps its focus and Vietnamese (Telex) typing isn't interrupted
+  // search redraws only the list, so the keyboard stays open while typing
+  on('#cat-q', 'input', debounce((e) => {
+    sessionStorage.catQ = e.target.value;
+    const box = v.querySelector('#cat-results'); if (!box) return;
+    const tmp = document.createElement('div'); tmp.innerHTML = views['danh-muc']();
+    box.innerHTML = tmp.querySelector('#cat-results').innerHTML;
+  }, 150));
   on('#recipe-q', 'input', debounce((e) => {
     sessionStorage.recipeQ = e.target.value;
     const box = $('#recipe-results'); if (!box) return;
@@ -1730,7 +1798,7 @@ const debounce = (fn, ms = 250) => { let t; return (...a) => { clearTimeout(t); 
 
 // global click actions
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-act],[data-dish],[data-ing],[data-sup],[data-del],[data-page],[data-msg],[data-order],[data-buyrm],[data-cap],[data-omsg],[data-ocancel],[data-orecv]');
+  const t = e.target.closest('[data-catsec],[data-cattab],[data-act],[data-dish],[data-ing],[data-sup],[data-del],[data-page],[data-msg],[data-order],[data-buyrm],[data-cap],[data-omsg],[data-ocancel],[data-orecv]');
   if (!t || t.closest('.drawer')) return;
   if (t.dataset.msg) { const p = purchasePlan(); const lines = p.lines.filter((l) => l.supplierId === t.dataset.msg && l.buyQty > 0).map((l) => ({ ingredientId: l.i.id, buyQty: l.buyQty, buyUnit: l.buy.unit, factor: l.buy.factor, qty: l.buyQty * l.buy.factor })); return messageDrawer(orderText(t.dataset.msg, lines, sessionStorage.buyLoc || 'KHO', S.todayISO()), t.dataset.msg); }
   if (t.dataset.order) return createOrder(t.dataset.order);
@@ -1746,6 +1814,8 @@ document.addEventListener('click', (e) => {
     const e = getJ('capEdits', {}); Object.keys(e).filter((k) => k.startsWith(sid + ':')).forEach((k) => delete e[k]); setJ('capEdits', e);
     S.save(); return toast(`Đã tạo ${rows.length} dòng chuyển kho cho ${S.loc(sid).name}`);
   }
+  if (t.dataset.catsec !== undefined) { sessionStorage.catSec = t.dataset.catsec; return render(); }
+  if (t.dataset.cattab) { sessionStorage.catTab = t.dataset.cattab; return render(); }
   if (t.dataset.dish) return dishDrawer(t.dataset.dish);
   if (t.dataset.ing) return ingDrawer(t.dataset.ing);
   if (t.dataset.sup) return supDrawer(t.dataset.sup);
