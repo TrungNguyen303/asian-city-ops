@@ -1,5 +1,5 @@
-import * as S from './store.js?v=c5a0afc777';
-import * as SC from './scanner.js?v=c5a0afc777';
+import * as S from './store.js?v=cce5584f1e';
+import * as SC from './scanner.js?v=cce5584f1e';
 
 const st = () => S.state; // state can be replaced (reset/import), always read through st()
 
@@ -723,6 +723,8 @@ function ingDrawer(id) {
       <label class="field">Ngưỡng chênh lệch<input id="i-thr" type="number" step="any" value="${i.threshold}"></label>
       <label class="field">Tồn tối thiểu (cả hệ thống)<input id="i-par" type="number" step="any" value="${i.par ?? ''}" placeholder="không đặt"></label>
       <label class="field">Nhà cung cấp chính<select id="i-sup">${st().suppliers.map((s) => `<option value="${s.id}" ${s.id === (isNew ? '' : mainSupplier(i)) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+      <label class="field" id="i-price-label">${esc(`Giá nhập (zł / ${i.unit}, chưa VAT)`)}<input id="i-price" type="number" step="any" min="0" inputmode="decimal" placeholder="chưa có giá"></label>
+      <p class="small" id="i-price-note" style="grid-column:1/-1;margin:-4px 0 0"></p>
       <label class="row small" style="gap:6px"><input type="checkbox" id="i-active" ${i.active ? 'checked' : ''}> Đang dùng</label>
       <label class="field" style="grid-column:1/-1">Ghi chú<textarea id="i-note" rows="3">${esc(i.note)}</textarea></label>
     </div>
@@ -735,11 +737,30 @@ function ingDrawer(id) {
       box.querySelectorAll('[data-bc]').forEach((btn) => (btn.onclick = () => { st().barcodes = st().barcodes.filter((b) => b.code !== btn.dataset.bc); S.persist(); drawBc(); }));
     };
     drawBc();
+    // purchase price: kept on the main supplier's product line, per standard unit (a carton price is divided by its size)
+    const supItem = (sid) => st().supplierItems.find((x) => x.supplierId === sid && x.ingredientId === i.id);
+    const fillPrice = () => {
+      const si = supItem(el.querySelector('#i-sup').value);
+      const perUnit = si?.price ? S.round(si.price / (si.factor || 1), 4) : '';
+      el.querySelector('#i-price').value = perUnit;
+      const rs = st().receipts.filter((r) => r.ingredientId === i.id && r.unitPrice);
+      el.querySelector('#i-price-note').textContent = rs.length
+        ? `Giá vốn đang dùng giá trung bình từ ${rs.length} phiếu nhập: ${nf(S.unitCost(i.id))} zł / ${i.unit}. Giá ở đây chỉ dùng khi chưa có phiếu nhập.`
+        : si && si.factor !== 1 ? `Mua theo ${si.buyUnit} (1 ${si.buyUnit} = ${nf(si.factor)} ${i.unit}): nhập giá cho 1 ${i.unit}.` : '';
+    };
+    fillPrice();
+    el.querySelector('#i-sup').onchange = () => { if (supItem(el.querySelector('#i-sup').value)?.price) fillPrice(); };
+    el.querySelector('#i-unit').oninput = (e) => { el.querySelector('#i-price-label').firstChild.textContent = `Giá nhập (zł / ${e.target.value.trim() || 'kg'}, chưa VAT)`; };
     el.querySelector('#save').onclick = () => {
       const v = (s) => el.querySelector(s).value.trim();
       if (!v('#i-name')) return toast('Cần nhập tên');
       Object.assign(i, { name: v('#i-name'), group: v('#i-group') || 'Khác', unit: v('#i-unit') || 'kg', freq: v('#i-freq'), threshold: +v('#i-thr') || 0, active: el.querySelector('#i-active').checked, note: v('#i-note'), par: v('#i-par') === '' ? null : +v('#i-par'), supplierId: v('#i-sup') });
+      const raw = v('#i-price'), price = raw === '' ? null : Number(raw);
+      if (price != null && !(price >= 0)) return toast('Giá nhập không hợp lệ');
       if (isNew) st().ingredients.push(i); else Object.assign(S.ing(id), i);
+      let si = supItem(i.supplierId);
+      if (!si && price != null) st().supplierItems.push((si = { supplierId: i.supplierId, ingredientId: i.id, buyUnit: i.unit, factor: 1, price: null, note: '' }));
+      if (si) si.price = price == null ? null : S.round(price * (si.factor || 1), 4);
       S.save(); close(); toast('Đã lưu ' + i.name);
     };
   });

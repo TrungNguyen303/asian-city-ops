@@ -1,7 +1,7 @@
 // Data layer: one state object, saved to localStorage. Every screen reads through these helpers,
 // so swapping localStorage for a real backend (Supabase/Postgres) later only touches this file.
-import { SEED } from './seed.js?v=c5a0afc777';
-import * as C from './cloud.js?v=c5a0afc777';
+import { SEED } from './seed.js?v=cce5584f1e';
+import * as C from './cloud.js?v=cce5584f1e';
 
 const KEY = 'asian-city-ops/v1';
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -210,7 +210,9 @@ export function unitCost(ingId) {
     const qty = rs.reduce((a, r) => a + Number(r.qty), 0);
     return qty ? rs.reduce((a, r) => a + r.qty * r.unitPrice, 0) / qty : null;
   }
-  const si = state.supplierItems.find((s) => s.ingredientId === ingId && s.price);
+  // the main supplier's price first, then any other supplier's
+  const main = state.ingredients.find((i) => i.id === ingId)?.supplierId;
+  const si = state.supplierItems.find((s) => s.ingredientId === ingId && s.price && s.supplierId === main) || state.supplierItems.find((s) => s.ingredientId === ingId && s.price);
   return si ? si.price / (si.factor || 1) : null;
 }
 
